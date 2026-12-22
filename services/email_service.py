@@ -1,18 +1,21 @@
-"""Brevo transactional email service for tickets and daily revenue reports."""
+"""Brevo transactional email service with async dispatch and demo billing labels."""
 
+import logging
+import threading
 from datetime import datetime
 from urllib.parse import quote
 import requests
 from markupsafe import escape
 
 from data import get_movie_by_id
-from services.security import sign_ticket_id
+from services.security import get_ticket_signature, sign_ticket_id
 from services.supabase_service import get_bookings_for_ist_day
 
+logger = logging.getLogger(__name__)
 BREVO_ENDPOINT = "https://api.brevo.com/v3/smtp/email"
 
 
-def send_customer_ticket_email(config, to_email, customer_name, booking_data, food_items_desc=""):
+def send_customer_ticket_email(config, to_email, customer_name, booking_data, food_items_desc="", receipt_url=None):
     api_key = config.get("BREVO_API_KEY", "")
     sender_email = config.get("BREVO_SENDER_EMAIL", "")
     if not api_key or not sender_email or not to_email or "@" not in to_email:
@@ -49,17 +52,25 @@ def send_customer_ticket_email(config, to_email, customer_name, booking_data, fo
             f'{escape(food_items_desc)} (Rs. {food_total:,.2f})</p>'
         )
 
+    receipt_link_html = ""
+    if receipt_url:
+        safe_url = escape(receipt_url)
+        receipt_link_html = (
+            f'<p style="margin:12px 0 0;"><a href="{safe_url}" '
+            f'style="color:#f59e0b;font-weight:700;text-decoration:underline;">View Digital Pass Online →</a></p>'
+        )
+
     qr_payload = sign_ticket_id(raw_ticket_id, secret_key=config["SECRET_KEY"])
     qr_url = f"https://quickchart.io/qr?text={quote(qr_payload, safe='')}&size=260&margin=1"
 
     ticket_html = f"""<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="utf-8"><title>TJP Cinema VIP Ticket</title></head>
+<head><meta charset="utf-8"><title>TJP Cinema Demo Ticket</title></head>
 <body style="margin:0;padding:28px 12px;background-color:#07090e;font-family:sans-serif;color:#f8fafc;">
   <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width:540px;margin:auto;background-color:#0f1523;border-radius:20px;border:1px solid #1e293b;">
     <tr><td style="padding:24px 28px;background:#161f33;">
       <h1 style="color:#ffffff;margin:0;">🎬 TJP CINEMA</h1>
-      <span style="color:#22c55e;font-weight:700;">CONFIRMED BOARDING PASS</span>
+      <span style="color:#f59e0b;font-weight:700;">DEMO BOOKING CONFIRMED — NO PAYMENT CHARGED</span>
     </td></tr>
     <tr><td style="padding:20px 28px;">
       <h2 style="color:#ffffff;margin:0 0 6px;">{movie_title}</h2>
@@ -70,13 +81,14 @@ def send_customer_ticket_email(config, to_email, customer_name, booking_data, fo
       <p style="margin:8px 0;"><strong>Ticket Code:</strong> <span style="color:#f59e0b;font-family:monospace;">{ticket_id}</span></p>
       <p style="margin:8px 0;"><strong>Seats:</strong> {rendered_seats_html}</p>
       {snacks_html}
-      <p style="margin:8px 0;"><strong>Total Paid:</strong> <span style="color:#22c55e;font-weight:700;">Rs. {grand_total:,.2f}</span></p>
+      <p style="margin:8px 0;"><strong>Demo Total (No Charge):</strong> <span style="color:#22c55e;font-weight:700;">Rs. {grand_total:,.2f}</span></p>
+      {receipt_link_html}
     </td></tr>
     <tr><td align="center" style="padding:20px;">
       <div style="display:inline-block;background:#ffffff;padding:12px;border-radius:12px;">
         <img src="{qr_url}" alt="Ticket QR Code" width="160" height="160">
       </div>
-      <p style="color:#64748b;font-size:12px;margin:10px 0 0;">Cryptographically signed QR pass — present at the turnstile gate.</p>
+      <p style="color:#64748b;font-size:12px;margin:10px 0 0;">Cryptographically signed QR pass — valid for the screening date &amp; entry window.</p>
     </td></tr>
   </table>
 </body>
@@ -85,17 +97,46 @@ def send_customer_ticket_email(config, to_email, customer_name, booking_data, fo
     payload = {
         "sender": {"name": "TJP Cinema Box Office", "email": sender_email},
         "to": [{"email": to_email, "name": customer_name}],
-        "subject": f"🎟️ Pass Confirmed: {booking_data.get('movie', 'Cinema Screening')} [{raw_ticket_id}]",
+        "subject": f"🎟️ Demo Pass Confirmed: {booking_data.get('movie', 'Cinema Screening')} [{raw_ticket_id}]",
         "htmlContent": ticket_html,
     }
     headers = {"accept": "application/json", "api-key": api_key, "content-type": "application/json"}
 
     try:
         res = requests.post(BREVO_ENDPOINT, json=payload, headers=headers, timeout=15)
-        return res.status_code in {200, 201, 202}
+        if res.status_code not in {200, 201, 202}:
+            logger.warning("Brevo rejected ticket email (%s): %s", res.status_code, res.text[:200])
+            return False
+        return True
     except Exception as e:
-        print("Brevo Ticket Email Error:", repr(e))
+        logger.error("Brevo Ticket Email Error: %r", e)
         return False
+
+
+def send_customer_ticket_email_async(config, to_email, customer_name, booking_data, food_items_desc="", receipt_url=None):
+    """Dispatch confirmation email on a background daemon thread so checkout stays fast."""
+    if not config.get("BREVO_API_KEY") or not config.get("BREVO_SENDER_EMAIL") or not to_email or "@" not in to_email:
+        return None
+
+    cfg_copy = dict(config)
+    data_copy = dict(booking_data)
+    if not cfg_copy.get("ASYNC_EMAIL", True):
+        send_customer_ticket_email(cfg_copy, to_email, customer_name, data_copy, food_items_desc, receipt_url)
+        return None
+
+    thread = threading.Thread(
+        target=send_customer_ticket_email,
+        args=(cfg_copy, to_email, customer_name, data_copy, food_items_desc, receipt_url),
+        daemon=True,
+        name=f"email-{data_copy.get('ticket_id', 'pass')}",
+    )
+    thread.start()
+    return thread
+
+
+def build_signed_receipt_url(base_url, ticket_id, secret_key):
+    sig = get_ticket_signature(ticket_id, secret_key=secret_key)
+    return f"{base_url.rstrip('/')}/ticket/{quote(ticket_id, safe='')}?sig={sig}"
 
 
 def send_daily_revenue_report(config, supabase):
@@ -143,14 +184,14 @@ def send_daily_revenue_report(config, supabase):
     if api_key and recipient and "@" in recipient and sender:
         now_str = datetime.now(ist_zone).strftime("%d %b %Y, %I:%M %p")
         report_html = f"""<div style="font-family:Arial,sans-serif;max-width:550px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;color:#1a202c;">
-  <h2 style="color:#d97706;margin-top:0;">📊 TJP Cinema — Daily Briefing ({today_str})</h2>
+  <h2 style="color:#d97706;margin-top:0;">📊 TJP Cinema — Daily Demo Briefing ({today_str})</h2>
   <p style="color:#718096;font-size:0.9rem;">Dispatched on: <strong>{now_str} (IST)</strong></p>
   <hr style="border:none;border-top:1px solid #edf2f7;margin:18px 0;">
   <p><strong>Today's Bookings:</strong> {total_tickets}</p>
-  <p><strong>Today's Seats Sold:</strong> {total_seats}</p>
-  <p><strong>Concessions Revenue:</strong> Rs. {total_food:,.2f}</p>
+  <p><strong>Today's Seats Reserved:</strong> {total_seats}</p>
+  <p><strong>Concessions Total:</strong> Rs. {total_food:,.2f}</p>
   <div style="background:#f0fdf4;border-left:4px solid #16a34a;padding:12px 16px;margin-top:15px;">
-    <h3 style="margin:0;color:#16a34a;">Today's Gross Revenue: Rs. {total_revenue:,.2f}</h3>
+    <h3 style="margin:0;color:#16a34a;">Today's Gross Demo Total: Rs. {total_revenue:,.2f}</h3>
   </div>
 </div>"""
         payload = {
@@ -163,6 +204,6 @@ def send_daily_revenue_report(config, supabase):
         res = requests.post(BREVO_ENDPOINT, json=payload, headers=headers, timeout=20)
         summary["email_sent"] = res.status_code in {200, 201, 202}
         if not summary["email_sent"]:
-            print("Daily report Brevo warning:", res.status_code, res.text)
+            logger.warning("Daily report Brevo warning (%s): %s", res.status_code, res.text[:200])
 
     return summary

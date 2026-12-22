@@ -1,26 +1,34 @@
 """Customer booking flow routes."""
 
+import logging
 import uuid
 from datetime import datetime, timezone
 from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
 
 from data import (
     FOOD_MENU,
-    MOVIES,
     calculate_server_food_total,
     get_all_shows,
     get_movie_by_id,
+    get_valid_booking_dates,
+    is_show_started,
+    load_movies_catalog,
+    resolve_show_date,
 )
-from services.email_service import send_customer_ticket_email
-from services.security import sign_ticket_id
+from services.email_service import build_signed_receipt_url, send_customer_ticket_email_async
+from services.security import (
+    get_ticket_signature,
+    sign_ticket_id,
+    verify_ticket_receipt_signature,
+)
 from services.supabase_service import (
-    create_booking_with_seats,
+    confirm_booking_transactional,
     get_booking_by_ticket_id,
     get_seat_status_maps,
-    release_session_locks,
     verify_active_locks,
 )
 
+logger = logging.getLogger(__name__)
 customer_bp = Blueprint("customer", __name__)
 
 
@@ -43,22 +51,57 @@ def _is_hold_expired(active_hold):
         return True
 
 
+def _get_catalog():
+    return load_movies_catalog(current_app.extensions.get("supabase"))
+
+
 @customer_bp.route("/")
 def index():
-    return render_template("index.html", movies=MOVIES, all_shows=get_all_shows())
+    ist_zone = current_app.config["IST_ZONE"]
+    prebook_days = current_app.config["PREBOOK_DAYS"]
+    now_ist = datetime.now(ist_zone)
+    booking_dates = get_valid_booking_dates(ist_zone, prebook_days=prebook_days, now_ist=now_ist)
+    selected_date = resolve_show_date(request.args.get("date"), ist_zone, prebook_days=prebook_days, now_ist=now_ist)
+    if selected_date is None:
+        flash("Selected date is outside the available booking window. Showing today's schedule.")
+        selected_date = booking_dates[0]["iso"]
+
+    movies = _get_catalog()
+    started_show_keys = set()
+    for m in movies:
+        for t in m["times"]:
+            if is_show_started(selected_date, t, ist_zone, now_ist=now_ist):
+                started_show_keys.add(f"{m['id']}|{t}")
+
+    return render_template(
+        "index.html",
+        movies=movies,
+        all_shows=get_all_shows(movies),
+        booking_dates=booking_dates,
+        selected_date=selected_date,
+        started_show_keys=started_show_keys,
+    )
 
 
 @customer_bp.route("/select-seats", defaults={"show_id": None})
 @customer_bp.route("/select-seats/<int:show_id>")
 def select_seats(show_id):
-    shows = get_all_shows()
+    movies = _get_catalog()
+    shows = get_all_shows(movies)
+    ist_zone = current_app.config["IST_ZONE"]
+    prebook_days = current_app.config["PREBOOK_DAYS"]
+    now_ist = datetime.now(ist_zone)
+
+    show_date = resolve_show_date(request.args.get("date"), ist_zone, prebook_days=prebook_days, now_ist=now_ist)
+    if show_date is None:
+        flash("Please choose a valid booking date between today and the next few days.")
+        return redirect(url_for("customer.index"))
+
     req_movie_id = request.args.get("movie_id", type=int)
     req_time = request.args.get("time", "").strip()
-    show_date = datetime.now(current_app.config["IST_ZONE"]).strftime("%Y-%m-%d")
 
     chosen_show = None
     chosen_idx = 0
-
     if show_id is not None and 0 <= show_id < len(shows):
         chosen_show = shows[show_id]
         chosen_idx = show_id
@@ -73,6 +116,10 @@ def select_seats(show_id):
     if not chosen_show:
         chosen_show = shows[0]
         chosen_idx = 0
+
+    if is_show_started(show_date, chosen_show["time"], ist_zone, now_ist=now_ist):
+        flash(f"The {chosen_show['time']} screening of {chosen_show['movie']} on {show_date} has already started.")
+        return redirect(url_for("customer.index", date=show_date))
 
     user_sid = get_session_id()
     supabase = current_app.extensions["supabase"]
@@ -110,10 +157,15 @@ def food_and_snacks():
         flash("Your seat hold has expired or is empty. Please select your seats again.")
         return redirect(url_for("customer.index"))
 
-    # Verify the DB locks still exist and haven't expired
+    ist_zone = current_app.config["IST_ZONE"]
+    show_date = active_hold.get("show_date") or datetime.now(ist_zone).strftime("%Y-%m-%d")
+    if is_show_started(show_date, active_hold["show_time"], ist_zone):
+        session.pop("active_hold", None)
+        flash("This screening has already started and can no longer be booked.")
+        return redirect(url_for("customer.index"))
+
     user_sid = get_session_id()
     supabase = current_app.extensions["supabase"]
-    show_date = active_hold.get("show_date") or datetime.now(current_app.config["IST_ZONE"]).strftime("%Y-%m-%d")
     try:
         still_held = verify_active_locks(
             supabase,
@@ -124,20 +176,20 @@ def food_and_snacks():
             active_hold["seats"],
         )
     except Exception as e:
-        print("food_and_snacks lock verification error:", repr(e))
+        logger.error("food_and_snacks lock verification error: %r", e)
         flash("Could not verify your seat lock right now. Please try again.")
-        return redirect(url_for("customer.select_seats", show_id=active_hold.get("show_id", 0)))
+        return redirect(url_for("customer.select_seats", show_id=active_hold.get("show_id", 0), date=show_date))
 
     if not still_held:
         session.pop("active_hold", None)
         flash("Your seat locks have expired or were released. Please reselect your seats.")
-        return redirect(url_for("customer.select_seats", show_id=active_hold.get("show_id", 0)))
+        return redirect(url_for("customer.select_seats", show_id=active_hold.get("show_id", 0), date=show_date))
 
-    # Ensure derived fields exist without clobbering show_date, expires_at, or seats
     price_per_seat = float(active_hold.get("price_per_seat", 250.0))
     enriched_hold = dict(active_hold)
     enriched_hold["show_date"] = show_date
     enriched_hold["ticket_total"] = round(price_per_seat * len(enriched_hold["seats"]), 2)
+    enriched_hold.setdefault("checkout_token", uuid.uuid4().hex)
     session["active_hold"] = enriched_hold
 
     return render_template(
@@ -145,23 +197,44 @@ def food_and_snacks():
         active_hold=enriched_hold,
         menu=FOOD_MENU,
         max_food_qty=current_app.config["MAX_FOOD_QTY_PER_ITEM"],
+        checkout_token=enriched_hold["checkout_token"],
     )
 
 
 @customer_bp.route("/confirm-booking", methods=["POST"])
 def confirm_booking():
     user_sid = get_session_id()
-    active_hold = session.get("active_hold")
+    checkout_token = request.form.get("checkout_token", "").strip()
 
+    # Idempotency: if a double-click resubmits a completed checkout, redirect to the minted pass
+    completed = session.get("completed_checkouts", {})
+    if checkout_token and checkout_token in completed:
+        existing_tid = completed[checkout_token]
+        return redirect(
+            url_for(
+                "customer.view_ticket_receipt",
+                ticket_id=existing_tid,
+                sig=get_ticket_signature(existing_tid, current_app.config["SECRET_KEY"]),
+            )
+        )
+
+    active_hold = session.get("active_hold")
     if not active_hold or not active_hold.get("seats") or _is_hold_expired(active_hold):
         session.pop("active_hold", None)
         flash("Your seat selection has expired. Please choose your seats again.")
         return redirect(url_for("customer.index"))
 
+    ist_zone = current_app.config["IST_ZONE"]
     movie_id = active_hold["movie_id"]
     movie = active_hold["movie"]
-    show_date = active_hold.get("show_date") or datetime.now(current_app.config["IST_ZONE"]).strftime("%Y-%m-%d")
+    show_date = active_hold.get("show_date") or datetime.now(ist_zone).strftime("%Y-%m-%d")
     show_time = active_hold["show_time"]
+
+    if is_show_started(show_date, show_time, ist_zone):
+        session.pop("active_hold", None)
+        flash("This screening has already started and can no longer be booked.")
+        return redirect(url_for("customer.index"))
+
     selected_seats = active_hold["seats"]
     price_per_seat = float(active_hold.get("price_per_seat", 0.0))
     ticket_total = round(price_per_seat * len(selected_seats), 2)
@@ -173,16 +246,6 @@ def confirm_booking():
         request.form, max_qty=current_app.config["MAX_FOOD_QTY_PER_ITEM"]
     )
     total_price = round(ticket_total + food_total, 2)
-
-    supabase = current_app.extensions["supabase"]
-    try:
-        if not verify_active_locks(supabase, movie_id, show_date, show_time, user_sid, selected_seats):
-            session.pop("active_hold", None)
-            flash("Your seat locks have expired or were released. Please reselect.")
-            return redirect(url_for("customer.index"))
-    except Exception as e:
-        print("Lock verification error:", repr(e))
-        return "System verification error.", 500
 
     ticket_id = f"TJP-{uuid.uuid4().hex[:8].upper()}"
     booking_payload = {
@@ -210,48 +273,85 @@ def confirm_booking():
         for s in selected_seats
     ]
 
+    supabase = current_app.extensions["supabase"]
     try:
-        create_booking_with_seats(supabase, booking_payload, seat_rows)
+        status = confirm_booking_transactional(supabase, booking_payload, seat_rows, user_sid)
     except Exception as e:
-        print("Database conflict during checkout:", repr(e))
+        logger.warning("Database conflict during checkout: %r", e)
         flash("One or more seats were already booked by another guest during checkout.")
         return redirect(url_for("customer.index"))
 
-    release_session_locks(supabase, movie_id, show_date, show_time, user_sid)
+    if status == "lock_expired":
+        session.pop("active_hold", None)
+        flash("Your seat locks have expired or were released. Please reselect.")
+        return redirect(url_for("customer.index"))
 
+    # Track ownership & idempotency in session
+    owned = list(session.get("owned_tickets", []))
+    if ticket_id not in owned:
+        owned.append(ticket_id)
+        session["owned_tickets"] = owned[-20:]
+
+    if checkout_token:
+        completed = dict(session.get("completed_checkouts", {}))
+        completed[checkout_token] = ticket_id
+        if len(completed) > 10:
+            completed.pop(next(iter(completed)), None)
+        session["completed_checkouts"] = completed
+
+    # Keep concession line-item summary for immediate receipt display
+    if food_items_desc:
+        recent_snacks = dict(session.get("recent_snacks", {}))
+        recent_snacks[ticket_id] = food_items_desc
+        if len(recent_snacks) > 5:
+            recent_snacks.pop(next(iter(recent_snacks)), None)
+        session["recent_snacks"] = recent_snacks
+
+    sig = get_ticket_signature(ticket_id, current_app.config["SECRET_KEY"])
     if customer_email and "@" in customer_email:
-        send_customer_ticket_email(
+        receipt_url = build_signed_receipt_url(request.host_url, ticket_id, current_app.config["SECRET_KEY"])
+        send_customer_ticket_email_async(
             current_app.config,
             customer_email,
             customer_name,
             booking_payload,
             food_items_desc=food_items_desc,
+            receipt_url=receipt_url,
         )
 
-    # Preserve concession line-item summary for the immediate receipt view without requiring a schema change
-    recent_snacks = dict(session.get("recent_snacks", {}))
-    if food_items_desc:
-        recent_snacks[ticket_id] = food_items_desc
-        # Keep session compact
-        if len(recent_snacks) > 5:
-            oldest_key = next(iter(recent_snacks))
-            recent_snacks.pop(oldest_key, None)
-        session["recent_snacks"] = recent_snacks
-
     session.pop("active_hold", None)
-    return redirect(url_for("customer.view_ticket_receipt", ticket_id=ticket_id))
+    return redirect(url_for("customer.view_ticket_receipt", ticket_id=ticket_id, sig=sig))
 
 
 @customer_bp.route("/ticket/<ticket_id>")
 def view_ticket_receipt(ticket_id):
     normalized_id = ticket_id.strip().upper()
+    provided_sig = request.args.get("sig", "")
+    is_owner = normalized_id in session.get("owned_tickets", [])
+    is_admin = bool(session.get("admin_unlocked"))
+    has_valid_sig = verify_ticket_receipt_signature(
+        normalized_id, provided_sig, secret_key=current_app.config["SECRET_KEY"]
+    )
+
+    if not (is_owner or is_admin or has_valid_sig):
+        return (
+            render_template(
+                "error.html",
+                code=403,
+                title="Access Denied",
+                message="This digital ticket pass is private. Open it using your signed confirmation link or from the browser where you booked.",
+            ),
+            403,
+        )
+
     supabase = current_app.extensions["supabase"]
     try:
         booking = get_booking_by_ticket_id(supabase, normalized_id)
         if not booking:
             flash("Ticket receipt not found.")
             return redirect(url_for("customer.index"))
-        movie = get_movie_by_id(booking.get("movie_id"))
+        movies = _get_catalog()
+        movie = get_movie_by_id(booking.get("movie_id"), movies=movies)
         qr_payload = sign_ticket_id(booking["ticket_id"], secret_key=current_app.config["SECRET_KEY"])
         snacks_desc = session.get("recent_snacks", {}).get(booking["ticket_id"], "")
         return render_template(
@@ -262,5 +362,5 @@ def view_ticket_receipt(ticket_id):
             snacks_desc=snacks_desc,
         )
     except Exception as e:
-        print("Receipt fetch error:", repr(e))
+        logger.error("Receipt fetch error: %r", e)
         return "Error loading receipt.", 500

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" role="img" aria-label="Spider-Man: Brand New Day teaser poster">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e0b14"/>
+      <stop offset="50%" stop-color="#450a1b"/>
+      <stop offset="100%" stop-color="#090c17"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="48%">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#090c17" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="600" height="900" fill="url(#bg)"/>
+  <rect width="600" height="900" fill="url(#glow)"/>
+  <g stroke="#ffffff" stroke-opacity="0.08" stroke-width="1.5" fill="none">
+    <path d="M300 0 L300 900 M0 420 L600 420 M0 120 L600 720 M600 120 L0 720"/>
+    <circle cx="300" cy="420" r="120"/>
+    <circle cx="300" cy="420" r="210"/>
+    <circle cx="300" cy="420" r="300"/>
+  </g>
+  <rect x="34" y="34" width="532" height="832" rx="18" fill="none" stroke="#f59e0b" stroke-opacity="0.35" stroke-width="2"/>
+  <text x="300" y="130" text-anchor="middle" fill="#f59e0b" font-family="system-ui, sans-serif" font-size="18" font-weight="700" letter-spacing="6">TJP CINEMA • PRIME 3D</text>
+  <text x="300" y="425" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="56" font-weight="900" letter-spacing="2">SPIDER-MAN</text>
+  <text x="300" y="490" text-anchor="middle" fill="#f87171" font-family="system-ui, sans-serif" font-size="30" font-weight="800" letter-spacing="6">BRAND NEW DAY</text>
+  <line x1="170" y1="530" x2="430" y2="530" stroke="#f59e0b" stroke-width="2" stroke-opacity="0.7"/>
+  <text x="300" y="575" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, sans-serif" font-size="16" font-weight="600" letter-spacing="4">OFFICIAL POSTER COMING SOON</text>
+  <text x="300" y="810" text-anchor="middle" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="14" letter-spacing="5">PRE-BOOKING TEASER ART</text>
+</svg>

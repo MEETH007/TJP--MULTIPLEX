@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" role="img" aria-label="Dune: Part Three teaser poster">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1a120b"/>
+      <stop offset="55%" stop-color="#45270f"/>
+      <stop offset="100%" stop-color="#090705"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="50%" cy="38%" r="32%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.85"/>
+      <stop offset="55%" stop-color="#d97706" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#1a120b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="600" height="900" fill="url(#bg)"/>
+  <rect width="600" height="900" fill="url(#sun)"/>
+  <circle cx="300" cy="340" r="105" fill="#fbbf24" fill-opacity="0.16" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="2"/>
+  <path d="M0 640 Q180 570 360 630 T600 600 L600 900 L0 900 Z" fill="#1c1108"/>
+  <path d="M0 710 Q220 650 420 715 T600 685 L600 900 L0 900 Z" fill="#0d0804"/>
+  <rect x="34" y="34" width="532" height="832" rx="18" fill="none" stroke="#f59e0b" stroke-opacity="0.35" stroke-width="2"/>
+  <text x="300" y="130" text-anchor="middle" fill="#f59e0b" font-family="system-ui, sans-serif" font-size="18" font-weight="700" letter-spacing="6">TJP CINEMA • IMAX LASER</text>
+  <text x="300" y="455" text-anchor="middle" fill="#fef3c7" font-family="system-ui, sans-serif" font-size="82" font-weight="900" letter-spacing="18">DUNE</text>
+  <text x="300" y="512" text-anchor="middle" fill="#f59e0b" font-family="system-ui, sans-serif" font-size="28" font-weight="800" letter-spacing="10">PART THREE</text>
+  <line x1="170" y1="548" x2="430" y2="548" stroke="#f59e0b" stroke-width="2" stroke-opacity="0.7"/>
+  <text x="300" y="590" text-anchor="middle" fill="#fde68a" font-family="system-ui, sans-serif" font-size="16" font-weight="600" letter-spacing="4">OFFICIAL POSTER COMING SOON</text>
+  <text x="300" y="810" text-anchor="middle" fill="#a8a29e" font-family="system-ui, sans-serif" font-size="14" letter-spacing="5">PRE-BOOKING TEASER ART</text>
+</svg>

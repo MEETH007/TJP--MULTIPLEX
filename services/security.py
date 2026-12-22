@@ -1,14 +1,14 @@
-"""Security helpers: CSRF protection, HMAC-signed QR passes, constant-time auth."""
+"""Security helpers: CSRF protection, HMAC-signed QR passes, receipt links, constant-time auth."""
 
 import hashlib
 import hmac
 import re
 import secrets
 from functools import wraps
-from flask import abort, current_app, jsonify, request, session
+from flask import abort, current_app, flash, jsonify, redirect, request, session, url_for
 
 TICKET_ID_RE = re.compile(r"^TJP-[A-F0-9]{8}$")
-SIGNED_TOKEN_RE = re.compile(r"^(TJP-[A-F0-9]{8})\.([a-f0-9]{16})$")
+SIGNED_TOKEN_RE = re.compile(r"^(TJP-[A-F0-9]{8})\.([A-F0-9]{16})$")
 
 
 def constant_time_equals(a, b):
@@ -48,12 +48,26 @@ def csrf_protect_before_request():
     return None
 
 
+def get_ticket_signature(ticket_id, secret_key=None):
+    """Return the 16-hex HMAC-SHA256 signature for a ticket_id."""
+    tid = str(ticket_id).strip().upper()
+    key = (secret_key if secret_key is not None else current_app.config["SECRET_KEY"]).encode("utf-8")
+    return hmac.new(key, tid.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+
+
 def sign_ticket_id(ticket_id, secret_key=None):
     """Create an HMAC-SHA256 signed QR payload: TJP-XXXXXXXX.<16-hex-sig>."""
     tid = str(ticket_id).strip().upper()
-    key = (secret_key if secret_key is not None else current_app.config["SECRET_KEY"]).encode("utf-8")
-    sig = hmac.new(key, tid.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
-    return f"{tid}.{sig}"
+    return f"{tid}.{get_ticket_signature(tid, secret_key=secret_key)}"
+
+
+def verify_ticket_receipt_signature(ticket_id, provided_sig, secret_key=None):
+    """Verify the ?sig=... ownership token for /ticket/<ticket_id>."""
+    sig = str(provided_sig or "").strip().lower()
+    if not sig or len(sig) != 16:
+        return False
+    expected = get_ticket_signature(ticket_id, secret_key=secret_key)
+    return constant_time_equals(sig, expected)
 
 
 def parse_and_verify_ticket_input(raw_value, secret_key=None):
@@ -70,12 +84,10 @@ def parse_and_verify_ticket_input(raw_value, secret_key=None):
         return None, "INVALID_FORMAT"
 
     upper_val = value.upper()
-    signed_match = re.match(r"^(TJP-[A-F0-9]{8})\.([A-F0-9]{16})$", upper_val)
+    signed_match = SIGNED_TOKEN_RE.match(upper_val)
     if signed_match:
         tid, provided_sig = signed_match.group(1), signed_match.group(2).lower()
-        key = (secret_key if secret_key is not None else current_app.config["SECRET_KEY"]).encode("utf-8")
-        expected_sig = hmac.new(key, tid.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
-        if constant_time_equals(provided_sig, expected_sig):
+        if verify_ticket_receipt_signature(tid, provided_sig, secret_key=secret_key):
             return tid, "SIGNED_VALID"
         return tid, "SIGNED_INVALID"
 
@@ -90,7 +102,6 @@ def admin_required(view_fn):
     @wraps(view_fn)
     def wrapped(*args, **kwargs):
         if not session.get("admin_unlocked"):
-            from flask import flash, redirect, url_for
             flash("Please unlock the Admin Ledger first to access this page.")
             return redirect(url_for("admin.view_bookings"))
         return view_fn(*args, **kwargs)

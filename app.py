@@ -1,13 +1,24 @@
 """TJP Cinema Flask application factory and WSGI entrypoint."""
 
-from flask import Flask
+import logging
+import os
+from flask import Flask, jsonify, render_template, request
 
 from config import Config
+from extensions import limiter
 from routes.admin import admin_bp
 from routes.api import api_bp
 from routes.customer import customer_bp
 from services.ai_service import init_gemini_client
 from services.security import csrf_protect_before_request, get_csrf_token
+
+
+def _configure_logging(level_name):
+    level = getattr(logging, str(level_name).upper(), logging.INFO)
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
 
 
 def create_app(test_config=None, supabase_client=None, gemini_client=None):
@@ -20,8 +31,12 @@ def create_app(test_config=None, supabase_client=None, gemini_client=None):
     else:
         Config.validate(cfg)
 
+    _configure_logging(cfg.get("LOG_LEVEL", "INFO"))
     app.config.update(cfg)
     app.secret_key = app.config["SECRET_KEY"]
+
+    # Configure rate limiter (Flask-Limiter)
+    limiter.init_app(app)
 
     # Initialize Supabase client (injectable for tests)
     if supabase_client is None:
@@ -41,6 +56,13 @@ def create_app(test_config=None, supabase_client=None, gemini_client=None):
     app.before_request(csrf_protect_before_request)
     app.jinja_env.globals["csrf_token"] = get_csrf_token
 
+    @app.errorhandler(429)
+    def handle_rate_limit(e):
+        msg = "Too many requests. Please wait a minute and try again."
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "message": msg, "reply": msg}), 429
+        return render_template("error.html", code=429, title="Slow Down", message=msg), 429
+
     # Register blueprints
     app.register_blueprint(customer_bp)
     app.register_blueprint(admin_bp)
@@ -48,8 +70,6 @@ def create_app(test_config=None, supabase_client=None, gemini_client=None):
 
     return app
 
-
-import os
 
 app = create_app() if (
     __name__ != "__main__" and os.environ.get("TJP_SKIP_AUTO_CREATE") != "1"

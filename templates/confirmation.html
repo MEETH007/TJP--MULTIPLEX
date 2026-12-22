@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Ticket Pass {{ booking.ticket_id }} — TJP Cinema{% endblock %}
+{% block title %}Demo Ticket Pass {{ booking.ticket_id }} — TJP Cinema{% endblock %}
 
 {% block content %}
 {% set qr_code_url = "https://quickchart.io/qr?text=" ~ (qr_payload|urlencode) ~ "&size=220&margin=1" %}
 
 <div class="card" style="max-width: 520px; margin: 20px auto; padding: 0; overflow: hidden; background: #111827;">
     <div style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); padding: 20px; text-align: center; color: #fff;">
-        <h2 style="margin: 0; font-size: 1.4rem;">🎟️ Booking Confirmed!</h2>
-        <p style="margin: 4px 0 0; opacity: 0.9; font-size: 0.85rem;">Present this cryptographically signed QR pass at the gate</p>
+        <h2 style="margin: 0; font-size: 1.4rem;">🎟️ Demo Booking Confirmed!</h2>
+        <p style="margin: 4px 0 0; opacity: 0.92; font-size: 0.84rem;">No real payment charged &bull; Signed QR pass ready for the gate</p>
     </div>
 
     <div style="padding: 24px; text-align: center;">
@@ -53,7 +53,7 @@
                     <p style="color: #fff; margin: 2px 0 0;">{{ booking.name }}</p>
                 </div>
                 <div style="text-align: right;">
-                    <span style="font-size: 0.75rem; color: var(--text-muted);">Total Paid</span>
+                    <span style="font-size: 0.75rem; color: var(--text-muted);">Demo Total (Not Charged)</span>
                     <p style="color: #22c55e; font-weight: 700; margin: 2px 0 0;">Rs. {{ "%.2f"|format(booking.total_price|float) }}</p>
                 </div>
             </div>

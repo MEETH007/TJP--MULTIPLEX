@@ -19,38 +19,8 @@ def _as_bool(value, default=False):
 class Config:
     """Application configuration loaded from environment variables."""
 
-    SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
-    SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
-    SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
-    BOOKINGS_PASSWORD = os.environ.get("BOOKINGS_PASSWORD", "").strip()
-    ADMIN_RESET_PASSWORD = os.environ.get("ADMIN_RESET_PASSWORD", "").strip()
-
-    GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-    BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "").strip()
-    BREVO_SENDER_EMAIL = os.environ.get("BREVO_SENDER_EMAIL", "").strip().strip('"').strip("'")
-    ADMIN_REPORT_EMAIL = (
-        os.environ.get("ADMIN_REPORT_EMAIL") or BREVO_SENDER_EMAIL or ""
-    ).strip().strip('"').strip("'")
-
-    # Local HTTP dev defaults to False when FLASK_ENV=development or COOKIE_SECURE=false.
-    # Production deployments (HTTPS on Render, etc.) default to True.
-    _is_dev = os.environ.get("FLASK_ENV", "").strip().lower() == "development"
-    SESSION_COOKIE_SECURE = _as_bool(
-        os.environ.get("SESSION_COOKIE_SECURE"),
-        default=not _is_dev,
-    )
-    SESSION_COOKIE_HTTPONLY = True
-    SESSION_COOKIE_SAMESITE = "Lax"
-
-    HOLD_MINUTES = int(os.environ.get("HOLD_MINUTES", "7"))
-    MAX_SEATS_PER_BOOKING = 10
-    MAX_FOOD_QTY_PER_ITEM = 20
-    TOTAL_SEATS_PER_SHOW = 442
-    IST_ZONE = ZoneInfo("Asia/Kolkata")
-    PORT = int(os.environ.get("PORT", "5000"))
-
-    @classmethod
-    def from_env(cls):
+    @staticmethod
+    def from_env():
         """Return a fresh dict of config values from the current environment."""
         is_dev = os.environ.get("FLASK_ENV", "").strip().lower() == "development"
         brevo_sender = os.environ.get("BREVO_SENDER_EMAIL", "").strip().strip('"').strip("'")
@@ -73,11 +43,20 @@ class Config:
             "SESSION_COOKIE_HTTPONLY": True,
             "SESSION_COOKIE_SAMESITE": "Lax",
             "HOLD_MINUTES": int(os.environ.get("HOLD_MINUTES", "7")),
+            "PREBOOK_DAYS": int(os.environ.get("PREBOOK_DAYS", "7")),
+            "CHECKIN_GRACE_HOURS": int(os.environ.get("CHECKIN_GRACE_HOURS", "3")),
             "MAX_SEATS_PER_BOOKING": 10,
             "MAX_FOOD_QTY_PER_ITEM": 20,
             "TOTAL_SEATS_PER_SHOW": 442,
             "IST_ZONE": ZoneInfo("Asia/Kolkata"),
             "PORT": int(os.environ.get("PORT", "5000")),
+            "ASYNC_EMAIL": _as_bool(os.environ.get("ASYNC_EMAIL"), default=True),
+            "RATELIMIT_ENABLED": _as_bool(os.environ.get("RATELIMIT_ENABLED"), default=True),
+            "RATELIMIT_STORAGE_URI": os.environ.get("RATELIMIT_STORAGE_URI", "memory://").strip() or "memory://",
+            "RATELIMIT_LOGIN": os.environ.get("RATELIMIT_LOGIN", "5 per minute"),
+            "RATELIMIT_LOCK_SEATS": os.environ.get("RATELIMIT_LOCK_SEATS", "15 per minute"),
+            "RATELIMIT_AI": os.environ.get("RATELIMIT_AI", "15 per minute"),
+            "LOG_LEVEL": os.environ.get("LOG_LEVEL", "INFO").strip().upper(),
         }
 
     @staticmethod

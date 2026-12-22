@@ -1,20 +1,71 @@
 {% extends "base.html" %}
 {% block title %}TJP Cinema — Now Showing{% endblock %}
 
+{% block extra_head %}
+<style>
+    .date-strip {
+        display: flex;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin: 0 auto 32px;
+        max-width: 960px;
+    }
+    .date-pill {
+        background: rgba(18, 24, 38, 0.65);
+        border: 1px solid var(--border-glass);
+        color: var(--text-muted);
+        text-decoration: none;
+        padding: 10px 16px;
+        border-radius: 14px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        min-width: 92px;
+        transition: all 0.2s ease;
+    }
+    .date-pill strong { font-size: 0.86rem; color: #fff; }
+    .date-pill span { font-size: 0.72rem; margin-top: 2px; }
+    .date-pill:hover { border-color: rgba(245, 158, 11, 0.45); transform: translateY(-2px); }
+    .date-pill.active {
+        background: rgba(245, 158, 11, 0.16);
+        border-color: var(--primary);
+        box-shadow: 0 0 18px rgba(245, 158, 11, 0.22);
+    }
+    .date-pill.active strong, .date-pill.active span { color: var(--primary); }
+    .time-btn.started {
+        opacity: 0.38;
+        cursor: not-allowed;
+        text-decoration: line-through;
+        pointer-events: none;
+    }
+</style>
+{% endblock %}
+
 {% block content %}
 <section class="hero">
     <div class="hero-badge">
         <span class="pulse-dot"></span>
-        <span>Laser Multiplex Experience</span>
+        <span>Demo Multiplex Experience</span>
     </div>
     <h1>Now Showing &amp; Pre-Bookings</h1>
-    <p>Ultra-contrast projection, Dolby Atmos immersion, and gourmet Pure-Veg concessions.</p>
+    <p>Ultra-contrast projection, Dolby Atmos immersion, and gourmet Pure-Veg concessions. <span style="color: var(--primary);">Demo mode — no payment charged.</span></p>
     <div class="spec-strip">
         <span>&bull; IMAX with Laser</span>
         <span>&bull; Pure-Veg Dining</span>
         <span>&bull; 7-Min Seat Hold</span>
     </div>
 </section>
+
+<nav class="date-strip" aria-label="Select booking date">
+    {% for d in booking_dates %}
+        <a href="{{ url_for('customer.index', date=d.iso) }}"
+           class="date-pill {% if d.iso == selected_date %}active{% endif %}">
+            <strong>{{ d.label }}</strong>
+            <span>{{ d.sub }}</span>
+        </a>
+    {% endfor %}
+</nav>
 
 <div class="movie-grid">
     {% for movie in movies %}
@@ -37,12 +88,17 @@
                     <p class="screen-info">{{ movie.screen }} &bull; <strong style="color: var(--primary);">Rs. {{ "%.0f"|format(movie.price) }}</strong></p>
                 </div>
                 <div>
-                    <span class="showtime-label">Select Showtime</span>
+                    <span class="showtime-label">Select Showtime ({{ selected_date }})</span>
                     <div class="showtime-grid">
                         {% for time in movie.times %}
-                            <a href="{{ url_for('customer.select_seats', movie_id=movie.id, time=time) }}" class="time-btn">
-                                {{ time }}
-                            </a>
+                            {% set is_started = (movie.id ~ '|' ~ time) in started_show_keys %}
+                            {% if is_started %}
+                                <span class="time-btn started" title="Show already started" aria-disabled="true">{{ time }}</span>
+                            {% else %}
+                                <a href="{{ url_for('customer.select_seats', movie_id=movie.id, time=time, date=selected_date) }}" class="time-btn">
+                                    {{ time }}
+                                </a>
+                            {% endif %}
                         {% endfor %}
                     </div>
                 </div>
