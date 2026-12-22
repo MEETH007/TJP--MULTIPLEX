@@ -1,475 +1,208 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin Portal — TJP Cinema</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=Space+Grotesk:wght@600;700;800&display=swap" rel="stylesheet">
-    <style>
-        :root {
-            --primary: #f59e0b;
-            --primary-glow: rgba(245, 158, 11, 0.4);
-            --bg-deep: #05070e;
-            --surface-glass: rgba(18, 24, 38, 0.72);
-            --border-glass: rgba(255, 255, 255, 0.08);
-            --text-main: #f8fafc;
-            --text-muted: #94a3b8;
-            --danger: #ef4444;
-            --success: #10b981;
-        }
+{% extends "base.html" %}
+{% block title %}Admin Ledger — TJP Cinema{% endblock %}
 
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-            font-family: 'Plus Jakarta Sans', sans-serif;
-        }
+{% block extra_head %}
+<style>
+    .stats-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 14px;
+        margin-bottom: 22px;
+    }
+    .stat-box {
+        background: rgba(5, 7, 14, 0.5);
+        border: 1px solid var(--border-glass);
+        border-radius: 14px;
+        padding: 16px 18px;
+    }
+    .stat-label {
+        font-size: 0.74rem;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        color: var(--text-muted);
+        font-weight: 700;
+    }
+    .stat-value {
+        font-family: 'Space Grotesk', sans-serif;
+        font-size: 1.55rem;
+        font-weight: 800;
+        color: #fff;
+        margin-top: 4px;
+    }
+    .admin-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-bottom: 22px;
+        border-bottom: 1px solid var(--border-glass);
+        padding-bottom: 18px;
+    }
+    .auth-form {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+    .table-wrapper {
+        width: 100%;
+        overflow-x: auto;
+        border-radius: 14px;
+        border: 1px solid var(--border-glass);
+        background: rgba(5, 7, 14, 0.4);
+    }
+    table {
+        width: 100%;
+        min-width: 820px;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 0.88rem;
+    }
+    th {
+        background: rgba(5, 7, 14, 0.85);
+        color: var(--text-muted);
+        font-weight: 700;
+        text-transform: uppercase;
+        font-size: 0.72rem;
+        letter-spacing: 1px;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--border-glass);
+        white-space: nowrap;
+    }
+    td {
+        padding: 13px 16px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+        color: #cbd5e1;
+        white-space: nowrap;
+    }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+    .ticket-code { font-family: monospace; font-weight: 800; color: var(--primary); }
+    .seat-badge {
+        background: rgba(245, 158, 11, 0.1);
+        color: var(--primary);
+        border: 1px solid rgba(245, 158, 11, 0.25);
+        padding: 3px 8px;
+        border-radius: 6px;
+        font-weight: 700;
+        font-size: 0.8rem;
+    }
+    .status-pill {
+        padding: 3px 8px;
+        border-radius: 6px;
+        font-size: 0.75rem;
+        font-weight: 700;
+    }
+    .status-pill.in {
+        background: rgba(16, 185, 129, 0.15);
+        color: #10b981;
+    }
+    .status-pill.pending {
+        background: rgba(148, 163, 184, 0.12);
+        color: #94a3b8;
+    }
+</style>
+{% endblock %}
 
-        body {
-            background-color: var(--bg-deep);
-            background-image: 
-                radial-gradient(circle at 50% -10%, rgba(245, 158, 11, 0.15) 0%, transparent 60%),
-                radial-gradient(circle at 10% 80%, rgba(30, 58, 138, 0.12) 0%, transparent 50%);
-            color: var(--text-main);
-            min-height: 100vh;
-        }
+{% block content %}
+<div class="card">
+    <div class="admin-header">
+        <div>
+            <h2 style="font-family: 'Space Grotesk', sans-serif; font-size: 1.6rem; font-weight: 800; color: #fff;">Confirmed Bookings Ledger</h2>
+            <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 4px;">Live ledger connected to Supabase Cloud</p>
+        </div>
 
-        /* FLOATING LUXURY NAVBAR */
-        .nav-wrapper {
-            position: sticky;
-            top: 16px;
-            z-index: 1000;
-            max-width: 1200px;
-            margin: 0 auto 36px;
-            width: calc(100% - 32px);
-        }
-
-        .navbar {
-            background: var(--surface-glass);
-            backdrop-filter: blur(20px);
-            -webkit-backdrop-filter: blur(20px);
-            border: 1px solid var(--border-glass);
-            border-radius: 20px;
-            padding: 12px 24px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.7);
-        }
-
-        .brand-block {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            text-decoration: none;
-        }
-
-        .brand-icon {
-            font-size: 1.55rem;
-            filter: drop-shadow(0 0 12px var(--primary-glow));
-        }
-
-        .brand-text {
-            font-family: 'Space Grotesk', sans-serif;
-            font-size: 1.45rem;
-            font-weight: 800;
-            letter-spacing: 1.8px;
-            background: linear-gradient(135deg, #ffffff 40%, #f59e0b 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-        }
-
-        .nav-links {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .nav-pill {
-            color: var(--text-muted);
-            text-decoration: none;
-            font-size: 0.88rem;
-            font-weight: 700;
-            padding: 9px 18px;
-            border-radius: 12px;
-            border: 1px solid transparent;
-            transition: all 0.25s ease;
-        }
-
-        .nav-pill:hover {
-            color: #fff;
-            background: rgba(255, 255, 255, 0.05);
-            border-color: rgba(255, 255, 255, 0.1);
-        }
-
-        .nav-pill.active {
-            background: rgba(245, 158, 11, 0.12);
-            color: var(--primary);
-            border-color: rgba(245, 158, 11, 0.3);
-        }
-
-        /* GLASS FLASH NOTIFICATIONS */
-        .flash-container {
-            max-width: 1200px;
-            margin: 0 auto 22px;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-        }
-
-        .flash-alert {
-            background: rgba(5, 7, 14, 0.45);
-            backdrop-filter: blur(14px);
-            -webkit-backdrop-filter: blur(14px);
-            border-radius: 14px;
-            padding: 13px 20px;
-            font-size: 0.88rem;
-            font-weight: 700;
-            letter-spacing: 0.3px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 10px;
-            text-align: center;
-            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.6);
-            animation: flashSlide 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-
-        .flash-alert.warning {
-            color: #f59e0b;
-            border: 1px solid #f59e0b;
-            box-shadow: 0 0 20px rgba(245, 158, 11, 0.15), inset 0 0 15px rgba(245, 158, 11, 0.05);
-        }
-
-        .flash-alert.error {
-            color: #ef4444;
-            border: 1px solid #ef4444;
-            box-shadow: 0 0 20px rgba(239, 68, 68, 0.15), inset 0 0 15px rgba(239, 68, 68, 0.05);
-        }
-
-        .flash-alert.success {
-            color: #10b981;
-            border: 1px solid #10b981;
-            box-shadow: 0 0 20px rgba(16, 185, 129, 0.15), inset 0 0 15px rgba(16, 185, 129, 0.05);
-        }
-
-        @keyframes flashSlide {
-            from { opacity: 0; transform: translateY(-8px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-
-        /* MAIN CONTAINER */
-        .container {
-            max-width: 1200px;
-            margin: 0 auto 60px;
-            padding: 0 16px;
-        }
-
-        .card {
-            background: rgba(18, 24, 38, 0.65);
-            backdrop-filter: blur(18px);
-            -webkit-backdrop-filter: blur(18px);
-            border: 1px solid var(--border-glass);
-            border-radius: 20px;
-            padding: 30px;
-            box-shadow: 0 25px 50px -15px rgba(0,0,0,0.7);
-            margin-bottom: 24px;
-        }
-
-        .admin-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 16px;
-            margin-bottom: 24px;
-            border-bottom: 1px solid var(--border-glass);
-            padding-bottom: 20px;
-        }
-
-        .admin-title h2 {
-            font-family: 'Space Grotesk', sans-serif;
-            font-size: 1.6rem;
-            font-weight: 800;
-            color: #fff;
-        }
-
-        .admin-title p {
-            color: var(--text-muted);
-            font-size: 0.88rem;
-            margin-top: 4px;
-        }
-
-        .auth-form {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
-
-        .admin-input {
-            background: rgba(5, 7, 14, 0.6);
-            border: 1px solid var(--border-glass);
-            color: #fff;
-            padding: 10px 16px;
-            border-radius: 12px;
-            font-size: 0.9rem;
-            outline: none;
-            transition: border-color 0.2s ease;
-        }
-
-        .admin-input:focus {
-            border-color: var(--primary);
-        }
-
-        .btn {
-            background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-            color: #000;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 12px;
-            font-weight: 800;
-            font-size: 0.88rem;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            text-decoration: none;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-
-        .btn:hover {
-            box-shadow: 0 0 15px var(--primary-glow);
-            transform: translateY(-1px);
-        }
-
-        .btn-danger {
-            background: rgba(239, 68, 68, 0.15);
-            color: #ef4444;
-            border: 1px solid rgba(239, 68, 68, 0.35);
-            padding: 10px 18px;
-            border-radius: 12px;
-            font-weight: 700;
-            font-size: 0.85rem;
-            cursor: pointer;
-            transition: all 0.2s ease;
-        }
-
-        .btn-danger:hover {
-            background: #ef4444;
-            color: #fff;
-        }
-
-        /* RESPONSIVE SCROLLABLE TABLE */
-        .table-wrapper {
-            width: 100%;
-            overflow-x: auto;
-            -webkit-overflow-scrolling: touch;
-            border-radius: 14px;
-            border: 1px solid var(--border-glass);
-            background: rgba(5, 7, 14, 0.4);
-            margin-top: 10px;
-        }
-
-        .table-wrapper::-webkit-scrollbar {
-            height: 6px;
-        }
-
-        .table-wrapper::-webkit-scrollbar-track {
-            background: rgba(18, 24, 38, 0.5);
-            border-radius: 10px;
-        }
-
-        .table-wrapper::-webkit-scrollbar-thumb {
-            background: rgba(245, 158, 11, 0.35);
-            border-radius: 10px;
-        }
-
-        .table-wrapper::-webkit-scrollbar-thumb:hover {
-            background: var(--primary);
-        }
-
-        table {
-            width: 100%;
-            min-width: 780px;
-            border-collapse: collapse;
-            text-align: left;
-            font-size: 0.88rem;
-        }
-
-        th {
-            background: rgba(5, 7, 14, 0.85);
-            color: var(--text-muted);
-            font-weight: 700;
-            text-transform: uppercase;
-            font-size: 0.72rem;
-            letter-spacing: 1px;
-            padding: 14px 16px;
-            border-bottom: 1px solid var(--border-glass);
-            white-space: nowrap;
-        }
-
-        td {
-            padding: 13px 16px;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-            color: #cbd5e1;
-            white-space: nowrap;
-        }
-
-        tr:hover td {
-            background: rgba(255, 255, 255, 0.02);
-        }
-
-        .ticket-code {
-            font-family: monospace;
-            font-weight: 800;
-            color: var(--primary);
-        }
-
-        .contact-cell {
-            max-width: 175px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            color: #94a3b8;
-            cursor: help;
-        }
-
-        .seat-badge {
-            background: rgba(245, 158, 11, 0.1);
-            color: var(--primary);
-            border: 1px solid rgba(245, 158, 11, 0.25);
-            padding: 3px 8px;
-            border-radius: 6px;
-            font-weight: 700;
-            font-size: 0.8rem;
-        }
-
-        .price-badge {
-            color: var(--success);
-            font-weight: 800;
-        }
-
-        .empty-state {
-            text-align: center;
-            padding: 60px 20px;
-            color: var(--text-muted);
-        }
-    </style>
-</head>
-<body>
-
-    <div class="nav-wrapper">
-        <header class="navbar">
-            <a href="{{ url_for('index') }}" class="brand-block">
-                <span class="brand-icon">🎬</span>
-                <span class="brand-text">TJP CINEMA</span>
-            </a>
-            <nav class="nav-links">
-                <a href="{{ url_for('index') }}" class="nav-pill">Home</a>
-                <a href="{{ url_for('scan_ticket') }}" class="nav-pill">Gate Scanner</a>
-                <a href="{{ url_for('view_bookings') }}" class="nav-pill active">Admin Portal</a>
-            </nav>
-        </header>
-    </div>
-
-    <div class="container">
-        {% with messages = get_flashed_messages() %}
-            {% if messages %}
-                <div class="flash-container">
-                    {% for message in messages %}
-                        {% set msg_lower = message|lower %}
-                        {% if 'incorrect' in msg_lower or 'failed' in msg_lower or 'unauthorized' in msg_lower or 'error' in msg_lower %}
-                            <div class="flash-alert error">
-                                <span>⚠️</span>
-                                <span>{{ message }}</span>
-                            </div>
-                        {% elif 'reset' in msg_lower or 'wipe' in msg_lower or 'expired' in msg_lower %}
-                            <div class="flash-alert warning">
-                                <span>⚡</span>
-                                <span>{{ message }}</span>
-                            </div>
-                        {% else %}
-                            <div class="flash-alert success">
-                                <span>✔</span>
-                                <span>{{ message }}</span>
-                            </div>
-                        {% endif %}
-                    {% endfor %}
-                </div>
-            {% endif %}
-        {% endwith %}
-
-        <div class="card">
-            <div class="admin-header">
-                <div class="admin-title">
-                    <h2>Confirmed Bookings Ledger</h2>
-                    <p>Live ledger connected to Supabase Cloud</p>
-                </div>
-
-                <div class="admin-actions">
-                    <form method="POST" action="{{ url_for('view_bookings') }}" class="auth-form">
-                        {% if not is_authenticated %}
-                            <input type="password" name="admin_pass" placeholder="Admin Passcode" class="admin-input" required autocomplete="current-password">
-                            <button type="submit" name="action" value="authenticate" class="btn">Unlock Ledger</button>
-                        {% else %}
-                            <button type="submit" name="action" value="send_report" class="btn" style="background: rgba(255,255,255,0.06); color: #fff; border: 1px solid var(--border-glass);">📊 Send Daily Briefing</button>
-                            <input type="password" name="admin_pass" placeholder="Enter Wipe Passcode" class="admin-input" style="width: 170px;" required>
-                            <button type="submit" name="action" value="reset_bookings" class="btn-danger" onclick="return confirm('WARNING: Are you sure you want to delete all booking records from Supabase? This action cannot be undone.');">⚠️ Reset All Bookings</button>
-                        {% endif %}
-                    </form>
-                </div>
-            </div>
-
-            {% if is_authenticated and bookings and bookings|length > 0 %}
-                <div class="table-wrapper">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Ticket ID</th>
-                                <th>Guest</th>
-                                <th>Contact</th>
-                                <th>Movie</th>
-                                <th>Showtime</th>
-                                <th>Seats</th>
-                                <th>Total</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for b in bookings %}
-                            {% set contact_val = b.phone or b.email or 'N/A' %}
-                            <tr>
-                                <td><span class="ticket-code">{{ b.ticket_id }}</span></td>
-                                <td style="font-weight: 700; color: #fff;">{{ b.name }}</td>
-                                <td>
-                                    <div class="contact-cell" title="{{ contact_val }}">
-                                        {{ contact_val }}
-                                    </div>
-                                </td>
-                                <td>{{ b.movie }}</td>
-                                <td>🕒 {{ b.show_time }}</td>
-                                <td><span class="seat-badge">{{ b.seats }}</span></td>
-                                <td><span class="price-badge">Rs. {{ "%.2f"|format(b.total_price) }}</span></td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            {% elif is_authenticated %}
-                <div class="empty-state">
-                    <p style="font-size: 1.15rem; margin-bottom: 6px; color: #fff;">✨ Ledger is currently empty.</p>
-                    <p style="font-size: 0.88rem; color: #64748b;">No active bookings found in the Supabase database.</p>
-                </div>
+        <div class="auth-form">
+            {% if not is_authenticated %}
+                <form method="POST" action="{{ url_for('admin.view_bookings') }}" class="auth-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="password" name="admin_pass" placeholder="Admin Passcode" required autocomplete="current-password">
+                    <button type="submit" name="action" value="authenticate" class="btn">Unlock Ledger</button>
+                </form>
             {% else %}
-                <div class="empty-state">
-                    <p style="font-size: 1.2rem; margin-bottom: 6px; color: #fff;">🔒 Ledger Locked</p>
-                    <p style="font-size: 0.88rem; color: #64748b;">Enter your Admin Passcode above to access live customer bookings and management actions.</p>
-                </div>
+                <form method="POST" action="{{ url_for('admin.view_bookings') }}" class="auth-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" name="action" value="send_report" class="btn btn-outline">📊 Daily Briefing</button>
+                    <button type="submit" name="action" value="logout" class="btn btn-outline">🔒 Lock</button>
+                </form>
+                <form method="POST" action="{{ url_for('admin.view_bookings') }}" class="auth-form"
+                      onsubmit="return confirm('WARNING: Permanently delete all booking records and seat holds from Supabase?');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="password" name="admin_pass" placeholder="Wipe Passcode" style="width: 155px;" required>
+                    <button type="submit" name="action" value="reset_bookings" class="btn-danger">⚠️ Reset All</button>
+                </form>
             {% endif %}
         </div>
     </div>
 
-</body>
-</html>
+    {% if is_authenticated %}
+        <div class="stats-grid">
+            <div class="stat-box">
+                <div class="stat-label">Total Bookings</div>
+                <div class="stat-value">{{ stats.total_bookings }}</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">Seats Sold</div>
+                <div class="stat-value">{{ stats.total_seats }}</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">Checked In</div>
+                <div class="stat-value" style="color: #38bdf8;">{{ stats.checked_in }}</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">Gross Revenue</div>
+                <div class="stat-value" style="color: var(--success);">Rs. {{ "%.2f"|format(stats.total_revenue) }}</div>
+            </div>
+        </div>
+
+        {% if bookings %}
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Ticket ID</th>
+                            <th>Guest</th>
+                            <th>Contact</th>
+                            <th>Movie</th>
+                            <th>Show</th>
+                            <th>Seats</th>
+                            <th>Status</th>
+                            <th>Total</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for b in bookings %}
+                        <tr>
+                            <td><span class="ticket-code">{{ b.ticket_id }}</span></td>
+                            <td style="font-weight: 700; color: #fff;">{{ b.name }}</td>
+                            <td style="color: var(--text-muted);">{{ b.email or b.phone or 'N/A' }}</td>
+                            <td>{{ b.movie }}</td>
+                            <td>{% if b.show_date %}{{ b.show_date }} &bull; {% endif %}{{ b.show_time }}</td>
+                            <td><span class="seat-badge">{{ b.seats }}</span></td>
+                            <td>
+                                {% if b.checked_in_at %}
+                                    <span class="status-pill in">Checked In</span>
+                                {% else %}
+                                    <span class="status-pill pending">Pending</span>
+                                {% endif %}
+                            </td>
+                            <td style="color: var(--success); font-weight: 800;">Rs. {{ "%.2f"|format((b.total_price or 0)|float) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div style="text-align: center; padding: 50px 20px; color: var(--text-muted);">
+                <p style="font-size: 1.1rem; color: #fff; margin-bottom: 6px;">✨ Ledger is currently empty.</p>
+                <p style="font-size: 0.88rem;">No active bookings found in Supabase.</p>
+            </div>
+        {% endif %}
+    {% else %}
+        <div style="text-align: center; padding: 50px 20px; color: var(--text-muted);">
+            <p style="font-size: 1.15rem; color: #fff; margin-bottom: 6px;">🔒 Ledger Locked</p>
+            <p style="font-size: 0.88rem;">Enter your Admin Passcode above to view live bookings and management controls.</p>
+        </div>
+    {% endif %}
+</div>
+{% endblock %}
