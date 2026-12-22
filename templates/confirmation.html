@@ -1,71 +1,68 @@
 {% extends "base.html" %}
+{% block title %}Ticket Pass {{ booking.ticket_id }} — TJP Cinema{% endblock %}
+
 {% block content %}
+{% set qr_code_url = "https://quickchart.io/qr?text=" ~ (qr_payload|urlencode) ~ "&size=220&margin=1" %}
 
-{% set data = b if b is defined and b else booking %}
-{% set qr_code_url = "https://quickchart.io/qr?text=" ~ data.ticket_id ~ "&size=220&margin=1" %}
-
-<div class="card" style="max-width: 520px; margin: 30px auto; padding: 0; overflow: hidden; border: 1px solid var(--card-border); background: #111827; box-shadow: 0 20px 40px rgba(0,0,0,0.6); border-radius: 18px;">
-    <!-- Header Banner -->
+<div class="card" style="max-width: 520px; margin: 20px auto; padding: 0; overflow: hidden; background: #111827;">
     <div style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); padding: 20px; text-align: center; color: #fff;">
-        <h2 style="margin: 0; font-size: 1.4rem; letter-spacing: 0.5px;">🎟️ Booking Confirmed!</h2>
-        <p style="margin: 4px 0 0 0; opacity: 0.9; font-size: 0.85rem;">Present this digital boarding pass at the gate</p>
+        <h2 style="margin: 0; font-size: 1.4rem;">🎟️ Booking Confirmed!</h2>
+        <p style="margin: 4px 0 0; opacity: 0.9; font-size: 0.85rem;">Present this cryptographically signed QR pass at the gate</p>
     </div>
 
-    <!-- Ticket Pass Body -->
     <div style="padding: 24px; text-align: center;">
-
-        <!-- LIVE QR CODE -->
-        <div style="background: #ffffff; padding: 14px; display: inline-block; border-radius: 12px; margin: 10px auto 16px auto; box-shadow: 0 4px 15px rgba(0,0,0,0.3);">
+        <div style="background: #fff; padding: 14px; display: inline-block; border-radius: 12px; margin: 8px auto 16px;">
             <img src="{{ qr_code_url }}" alt="Ticket QR Code" width="180" height="180" style="display: block;">
         </div>
 
         <div style="margin-bottom: 18px;">
             <span style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted);">Ticket Pass ID</span>
-            <h3 style="color: var(--primary); font-family: monospace; font-size: 1.5rem; margin-top: 2px;">{{ data.ticket_id }}</h3>
+            <h3 style="color: var(--primary); font-family: monospace; font-size: 1.5rem; margin-top: 2px;">{{ booking.ticket_id }}</h3>
         </div>
 
         <div style="text-align: left; border-top: 1px dashed #374151; border-bottom: 1px dashed #374151; padding: 18px 0; margin-bottom: 18px;">
             <div style="margin-bottom: 14px;">
                 <span style="font-size: 0.8rem; color: var(--text-muted);">Movie Title</span>
-                <h3 style="color: #fff; margin: 2px 0 0 0; font-size: 1.25rem;">{{ data.movie }}</h3>
+                <h3 style="color: #fff; margin: 2px 0 0; font-size: 1.25rem;">{{ booking.movie }}</h3>
+                {% if movie %}<p style="color: var(--text-muted); font-size: 0.82rem; margin-top: 2px;">{{ movie.screen }}</p>{% endif %}
             </div>
 
-            <div style="display: flex; justify-content: space-between; margin-bottom: 12px;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 12px; gap: 12px;">
                 <div>
                     <span style="font-size: 0.75rem; color: var(--text-muted);">Showtime</span>
-                    <p style="color: #fff; font-weight: 600; margin: 2px 0 0 0;">🕒 {{ data.show_time }}</p>
+                    <p style="color: #fff; font-weight: 600; margin: 2px 0 0;">{% if booking.show_date %}{{ booking.show_date }} &bull; {% endif %}{{ booking.show_time }}</p>
                 </div>
                 <div style="text-align: right;">
                     <span style="font-size: 0.75rem; color: var(--text-muted);">Reserved Seats</span>
-                    <p style="color: var(--primary); font-weight: 700; margin: 2px 0 0 0;">{{ data.seats }}</p>
+                    <p style="color: var(--primary); font-weight: 700; margin: 2px 0 0;">{{ booking.seats }}</p>
                 </div>
             </div>
 
-            <div style="display: flex; justify-content: space-between;">
+            {% if snacks_desc or (booking.food_total and booking.food_total|float > 0) %}
+            <div style="margin-bottom: 12px;">
+                <span style="font-size: 0.75rem; color: var(--text-muted);">Concessions</span>
+                <p style="color: #cbd5e1; font-size: 0.88rem; margin: 2px 0 0;">
+                    {% if snacks_desc %}{{ snacks_desc }} &bull; {% endif %}Rs. {{ "%.2f"|format(booking.food_total|float) }}
+                </p>
+            </div>
+            {% endif %}
+
+            <div style="display: flex; justify-content: space-between; gap: 12px;">
                 <div>
                     <span style="font-size: 0.75rem; color: var(--text-muted);">Guest Name</span>
-                    <p style="color: #fff; margin: 2px 0 0 0;">{{ data.name }}</p>
+                    <p style="color: #fff; margin: 2px 0 0;">{{ booking.name }}</p>
                 </div>
                 <div style="text-align: right;">
                     <span style="font-size: 0.75rem; color: var(--text-muted);">Total Paid</span>
-                    <p style="color: #22c55e; font-weight: 700; margin: 2px 0 0 0;">Rs. {{ "%.2f"|format(data.total_price) }}</p>
+                    <p style="color: #22c55e; font-weight: 700; margin: 2px 0 0;">Rs. {{ "%.2f"|format(booking.total_price|float) }}</p>
                 </div>
             </div>
         </div>
 
-        <!-- Action Buttons -->
-        <div style="display: flex; gap: 12px; margin-top: 14px;">
-            <button onclick="window.print()" class="btn btn-outline" style="flex: 1; padding: 11px; font-weight: 700; border-radius: 10px; border: 1px solid #374151; background: rgba(255, 255, 255, 0.05); color: #fff; cursor: pointer;">
-                🖨️ Print Pass
-            </button>
-            <a href="{{ url_for('index') }}" 
-               style="flex: 1; padding: 11px; text-align: center; text-decoration: none; font-weight: 800; font-size: 0.92rem; border-radius: 10px; background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); box-shadow: 0 0 15px rgba(56, 189, 248, 0.15); display: flex; align-items: center; justify-content: center; transition: all 0.2s ease;"
-               onmouseover="this.style.background='#38bdf8'; this.style.color='#000'; this.style.boxShadow='0 0 20px rgba(56, 189, 248, 0.4)';"
-               onmouseout="this.style.background='rgba(56, 189, 248, 0.12)'; this.style.color='#38bdf8'; this.style.boxShadow='0 0 15px rgba(56, 189, 248, 0.15)';">
-                ← Book Another
-            </a>
+        <div class="no-print" style="display: flex; gap: 12px; margin-top: 14px;">
+            <button type="button" onclick="window.print()" class="btn btn-outline" style="flex: 1;">🖨️ Print Pass</button>
+            <a href="{{ url_for('customer.index') }}" class="btn" style="flex: 1;">← Book Another</a>
         </div>
     </div>
 </div>
-
 {% endblock %}

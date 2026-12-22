@@ -1,98 +1,88 @@
 {% extends "base.html" %}
+{% block title %}Concessions &amp; Guest Details — TJP Cinema{% endblock %}
+
 {% block content %}
 <div class="card" style="max-width: 650px; margin: auto;">
-    <h2 style="text-align:center; color: var(--primary);">Cinema Concessions & Guest Details</h2>
-    <p style="text-align:center; color: var(--text-muted); margin-bottom: 20px; font-size: 0.9rem;">
-        Screening: <strong>{{ active_hold.movie }}</strong> ({{ active_hold.show_time }})<br>
-        Seats: <strong>{{ active_hold.seats|join(', ') }}</strong>
+    <h2 style="text-align:center; color: var(--primary); margin-bottom: 6px;">Cinema Concessions &amp; Guest Details</h2>
+    <p style="text-align:center; color: var(--text-muted); margin-bottom: 22px; font-size: 0.9rem;">
+        Screening: <strong>{{ active_hold.movie }}</strong> &bull; {{ active_hold.show_date }} ({{ active_hold.show_time }})<br>
+        Locked Seats: <strong style="color: var(--primary);">{{ active_hold.seats|join(', ') }}</strong>
     </p>
 
-    <form method="POST" action="{{ url_for('confirm_booking') }}">
-        <!-- SNACKS SECTION -->
-        <h3 style="font-size: 1.1rem; color: #fff; margin-bottom: 12px; border-bottom: 1px solid var(--card-border); padding-bottom: 6px;">1. Add Concessions (Optional)</h3>
+    <form method="POST" action="{{ url_for('customer.confirm_booking') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <h3 style="font-size: 1.05rem; color: #fff; margin-bottom: 12px; border-bottom: 1px solid var(--card-border); padding-bottom: 8px;">
+            1. Add Concessions (Optional)
+        </h3>
         <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px;">
             {% for key, item in menu.items() %}
-            {% set item_name = item.name if item.name is defined else (item[0] if item|length > 0 else key) %}
-            {% set item_price = item.price if item.price is defined else (item[1] if item|length > 1 else 0) %}
-            {% set item_icon = item.image if item.image is defined else (item[2] if item|length > 2 else '🍿') %}
-
-            <div style="background: rgba(0,0,0,0.25); padding: 14px 18px; border-radius: var(--radius-sm); border: 1px solid var(--card-border); display: flex; justify-content: space-between; align-items: center;">
+            <div style="background: rgba(0,0,0,0.25); padding: 14px 18px; border-radius: var(--radius-sm); border: 1px solid var(--card-border); display: flex; justify-content: space-between; align-items: center; gap: 12px;">
                 <div>
-                    <strong style="font-size: 1rem; color: #fff;">
-                        {{ item_icon }} {{ item_name }}
-                    </strong><br>
-                    <span style="color: var(--primary); font-weight: 600; font-size: 0.95rem;">
-                        Rs. {{ item_price }}
-                    </span>
+                    <strong style="font-size: 0.98rem; color: #fff;">{{ item.image }} {{ item.name }}</strong><br>
+                    <span style="color: var(--primary); font-weight: 700; font-size: 0.92rem;">Rs. {{ "%.0f"|format(item.price) }}</span>
                     <span style="display: inline-block; margin-left: 8px; font-size: 0.72rem; background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.3); padding: 1px 6px; border-radius: 4px; font-weight: 600;">
-                        Pure Veg
+                        {{ item.badge }}
                     </span>
                 </div>
-
                 <div style="display: flex; align-items: center; gap: 8px;">
-                    <label style="font-size: 0.85rem; color: var(--text-muted);">Qty:</label>
-                    <input type="number" name="qty_{{ key }}" data-price="{{ item_price }}" class="food-qty" value="0" min="0" max="10" 
-                           style="width: 65px; text-align: center; font-weight: bold; background: rgba(0,0,0,0.4); border: 1px solid var(--card-border); color: #fff; padding: 6px; border-radius: 6px;">
+                    <label for="qty_{{ key }}" style="font-size: 0.85rem; color: var(--text-muted);">Qty:</label>
+                    <input id="qty_{{ key }}" type="number" name="qty_{{ key }}" data-price="{{ item.price }}" class="food-qty" value="0" min="0" max="{{ max_food_qty }}"
+                           style="width: 68px; text-align: center; font-weight: 700;">
                 </div>
             </div>
             {% endfor %}
         </div>
 
-        <input type="hidden" name="food_total" id="hidden-food-total" value="0">
-
-        <!-- GUEST CONTACT DETAILS -->
-        <h3 style="font-size: 1.1rem; color: #fff; margin-bottom: 12px; border-bottom: 1px solid var(--card-border); padding-bottom: 6px;">2. Contact & Boarding Pass Details</h3>
-        
+        <h3 style="font-size: 1.05rem; color: #fff; margin-bottom: 12px; border-bottom: 1px solid var(--card-border); padding-bottom: 8px;">
+            2. Contact &amp; Boarding Pass Details
+        </h3>
         <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px;">
             <div>
-                <label style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Primary Guest Name *</label>
-                <input type="text" name="name" required placeholder="Full Name" style="width: 100%;">
+                <label for="guest_name" style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Primary Guest Name *</label>
+                <input id="guest_name" type="text" name="name" required maxlength="120" placeholder="Full Name" style="width: 100%;">
             </div>
-
-            <div style="display: flex; gap: 12px;">
-                <div style="flex: 2;">
-                    <label style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Email Address *</label>
-                    <input type="email" name="email" required placeholder="ticket@example.com" style="width: 100%;">
-                </div>
-                <div style="flex: 1;">
-                    <label style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Age *</label>
-                    <input type="number" name="age" min="1" max="120" required placeholder="Age" style="width: 100%;">
-                </div>
+            <div>
+                <label for="guest_email" style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Email Address (for QR pass delivery) *</label>
+                <input id="guest_email" type="email" name="email" required maxlength="160" placeholder="ticket@example.com" style="width: 100%;">
             </div>
         </div>
 
-        <!-- TOTAL SUMMARY -->
-        <div style="margin-top: 20px; padding: 14px; background: rgba(0,0,0,0.3); border-radius: var(--radius-sm); text-align: center; border: 1px solid var(--card-border);">
+        <div style="margin-top: 20px; padding: 16px; background: rgba(0,0,0,0.3); border-radius: var(--radius-sm); text-align: center; border: 1px solid var(--card-border);">
             <p style="font-size: 0.95rem; color: var(--text-muted);">
-                Tickets: <strong>Rs. {{ "%.2f"|format(active_hold.ticket_total) }}</strong> &bull; 
-                Concessions: <strong style="color: var(--primary);">Rs. <span id="food-sum">0</span></strong>
+                Tickets: <strong>Rs. {{ "%.2f"|format(active_hold.ticket_total) }}</strong> &bull;
+                Concessions: <strong style="color: var(--primary);">Rs. <span id="food-sum">0</span></strong> &bull;
+                Grand Total: <strong style="color: var(--success);">Rs. <span id="grand-sum">{{ "%.2f"|format(active_hold.ticket_total) }}</span></strong>
             </p>
         </div>
 
-        <div style="text-align:center; margin-top: 24px;">
-            <button type="submit" class="btn" style="padding: 12px 30px; font-size: 1rem; width: 100%;">
-                Confirm & Generate Ticket Pass →
+        <div style="text-align:center; margin-top: 22px;">
+            <button type="submit" class="btn" style="padding: 13px 30px; font-size: 1rem; width: 100%;">
+                Confirm &amp; Generate Ticket Pass →
             </button>
         </div>
     </form>
 </div>
+{% endblock %}
 
+{% block extra_scripts %}
 <script>
-    const foodInputs = document.querySelectorAll('.food-qty');
-    const foodSumElem = document.getElementById('food-sum');
-    const hiddenTotal = document.getElementById('hidden-food-total');
+    const ticketTotal = {{ active_hold.ticket_total|float }};
+    const foodInputs = document.querySelectorAll(".food-qty");
+    const foodSumElem = document.getElementById("food-sum");
+    const grandSumElem = document.getElementById("grand-sum");
 
-    foodInputs.forEach(input => {
-        input.addEventListener('input', () => {
-            let sum = 0;
-            foodInputs.forEach(i => {
-                const qty = parseInt(i.value) || 0;
-                const price = parseFloat(i.getAttribute('data-price')) || 0;
-                sum += qty * price;
-            });
-            foodSumElem.textContent = sum.toLocaleString('en-IN');
-            hiddenTotal.value = sum;
+    function updateTotals() {
+        let sum = 0;
+        foodInputs.forEach((i) => {
+            const qty = Math.max(0, Math.min({{ max_food_qty }}, parseInt(i.value, 10) || 0));
+            const price = parseFloat(i.getAttribute("data-price")) || 0;
+            sum += qty * price;
         });
-    });
+        foodSumElem.textContent = sum.toLocaleString("en-IN");
+        grandSumElem.textContent = (ticketTotal + sum).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    foodInputs.forEach((input) => input.addEventListener("input", updateTotals));
 </script>
 {% endblock %}

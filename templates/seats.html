@@ -223,8 +223,8 @@
         </div>
     </div>
 
-    <!-- Booking Form: fixed endpoint to food_and_snacks -->
-    <form method="POST" action="{{ url_for('food_and_snacks') }}" id="booking-form" onsubmit="return handleSeatLock(event)">
+    <form method="POST" action="{{ url_for('customer.food_and_snacks') }}" id="booking-form" onsubmit="return handleSeatLock(event)">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="show_id" id="show_id_input" value="{{ show_id }}">
 
         <div class="auditorium-viewport" id="viewport">
@@ -427,7 +427,10 @@
             // Lock seats in Supabase for 7 minutes
             const res = await fetch("/api/lock-seats", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": getCsrfToken(),
+                },
                 body: JSON.stringify({
                     show_id: showId,
                     seats: selected
@@ -435,19 +438,21 @@
             });
 
             const data = await res.json();
-            if (data.success) {
-                // Submit form to navigate to snacks
+            if (res.ok && data.success) {
                 document.getElementById('booking-form').submit();
             } else {
                 alert(data.message || "Failed to hold seats. Please refresh and try again.");
                 btn.disabled = false;
                 btn.textContent = "Proceed to Food & Snacks →";
-                location.reload();
+                if (res.status === 409) {
+                    location.reload();
+                }
             }
         } catch (err) {
             console.error(err);
-            // Fallback submission if API call network interrupts
-            document.getElementById('booking-form').submit();
+            alert("Network error while locking your seats. Please check your connection and try again.");
+            btn.disabled = false;
+            btn.textContent = "Proceed to Food & Snacks →";
         }
         return false;
     }

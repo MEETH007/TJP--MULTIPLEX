@@ -155,28 +155,40 @@ GET      /select-seats             87         0          1100          2100    1
 
 ---
 
-## 💻 `05 // LOCAL DEPLOYMENT & SWARM SIMULATION`
+## 💻 `05 // PROJECT STRUCTURE & LOCAL SETUP`
 
-### 1️⃣ Clone & Initialize Environment
+### 📁 Modular Layout
+```text
+app.py                      # Flask app factory & Gunicorn entrypoint (`app:app`)
+config.py                   # Env config, cookie security, fail-fast validation
+data.py                     # Movie catalog, Pure-Veg menu, 442-seat map
+routes/                     # customer, admin, and api blueprints
+services/                   # security (CSRF/HMAC QR), supabase, email, ai
+static/                     # Shared cinema CSS & CSRF-aware concierge JS
+templates/                  # Unified Jinja2 templates extending base.html
+supabase_schema.sql         # Database tables, unique guards, & atomic lock RPC
+.env.example                # Environment variable template
+Procfile                    # Production Gunicorn launch command
+```
+
+### 1️⃣ Clone & Install Dependencies
 <pre><code>git clone https&#58;//github.com/MEETH007/TJP--MULTIPLEX.git
 cd TJP--MULTIPLEX
 pip install -r requirements.txt</code></pre>
 
-### 2️⃣ Inject Environment Keys (`.env`)
-<pre><code>SECRET_KEY="TJP_ULTRA_SECRET_HASH"
-SUPABASE_URL="https&#58;//your-project.supabase.co"
-SUPABASE_KEY="your-supabase-service-role-key"
-GEMINI_API_KEY="your-google-gemini-key"
-BREVO_API_KEY="your-brevo-smtp-api-key"
-BOOKINGS_PASSWORD="admin-ledger-view-pass"
-ADMIN_RESET_PASSWORD="admin-emergency-wipe-pass"</code></pre>
+### 2️⃣ Configure Environment & Database
+1. Copy `.env.example` to `.env` and fill in your credentials (`FLASK_ENV=development` enables cookies on `http://localhost`).
+2. Run `supabase_schema.sql` in the **Supabase SQL Editor** (if setting up a fresh project).
 
-### 3️⃣ Launch Production Engine or Locust Swarm
-<pre><code># Start Multi-Threaded Production Server
+### 3️⃣ Run Locally or in Production
+<pre><code># Local development server (http://localhost:5000)
+python app.py
+
+# Production multi-threaded server (matches Procfile)
 gunicorn -w 2 --threads 4 --timeout 90 app:app
 
-# Launch Locust Stress-Test Swarm (localhost:8089)
-python -m locust -f locustfile.py --host https&#58;//tjp-multiplex-utsw.onrender.com</code></pre>
+# Run automated verification suite
+python -m pytest</code></pre>
 
 <div align="center">
 

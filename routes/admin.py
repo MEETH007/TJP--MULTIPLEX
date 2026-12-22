@@ -1,0 +1,165 @@
+"""Admin ledger and gate scanner routes."""
+
+from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
+
+from services.email_service import send_daily_revenue_report
+from services.security import (
+    admin_required,
+    constant_time_equals,
+    parse_and_verify_ticket_input,
+)
+from services.supabase_service import (
+    get_all_bookings,
+    get_booking_by_ticket_id,
+    mark_ticket_checked_in,
+    purge_all_records,
+)
+
+admin_bp = Blueprint("admin", __name__)
+
+
+@admin_bp.route("/scan", methods=["GET", "POST"])
+@admin_required
+def scan_ticket():
+    ticket_data = None
+    searched_id = ""
+    scan_status = None
+    verify_mode = None
+
+    if request.method == "POST":
+        searched_id = request.form.get("ticket_id", "").strip()
+        parsed_id, verify_mode = parse_and_verify_ticket_input(
+            searched_id, secret_key=current_app.config["SECRET_KEY"]
+        )
+
+        if verify_mode == "SIGNED_INVALID":
+            scan_status = (
+                "TAMPERED",
+                "Cryptographic QR signature mismatch — this pass appears altered or forged.",
+            )
+        elif not parsed_id:
+            scan_status = (
+                "NOT_FOUND",
+                "Invalid format. Scan a TJP QR pass or enter a Ticket ID like TJP-A1B2C3D4.",
+            )
+        else:
+            supabase = current_app.extensions["supabase"]
+            try:
+                ticket_data = get_booking_by_ticket_id(supabase, parsed_id)
+                if not ticket_data:
+                    scan_status = ("NOT_FOUND", f"No ticket found with ID: {parsed_id}")
+                elif ticket_data.get("checked_in_at"):
+                    scan_status = (
+                        "ALREADY_USED",
+                        f"Already checked in at {ticket_data['checked_in_at']}. Do not admit again.",
+                    )
+                else:
+                    now_iso = mark_ticket_checked_in(supabase, parsed_id)
+                    ticket_data["checked_in_at"] = now_iso
+                    suffix = " (QR Signature Verified)" if verify_mode == "SIGNED_VALID" else " (Manual ID Lookup)"
+                    scan_status = ("VALID", f"Check-in successful! Welcome to TJP Cinema.{suffix}")
+            except Exception as e:
+                print("Scan error:", repr(e))
+                scan_status = ("ERROR", "Error processing ticket scan. Please try again.")
+
+    return render_template(
+        "scan.html",
+        ticket=ticket_data,
+        searched_id=searched_id,
+        scan_status=scan_status,
+        verify_mode=verify_mode,
+    )
+
+
+@admin_bp.route("/bookings", methods=["GET", "POST"])
+def view_bookings():
+    is_authenticated = bool(session.get("admin_unlocked", False))
+    all_bookings = []
+    stats = {
+        "total_bookings": 0,
+        "total_seats": 0,
+        "total_revenue": 0.0,
+        "checked_in": 0,
+    }
+
+    if request.method == "POST":
+        action = request.form.get("action", "authenticate")
+        entered_pass = (
+            request.form.get("admin_pass")
+            or request.form.get("password")
+            or request.form.get("passcode")
+            or ""
+        ).strip()
+
+        if action == "authenticate":
+            if constant_time_equals(entered_pass, current_app.config["BOOKINGS_PASSWORD"]):
+                session["admin_unlocked"] = True
+                is_authenticated = True
+                flash("Admin ledger unlocked for this session.")
+            else:
+                flash("Incorrect admin passcode.")
+
+        elif action == "logout":
+            session.pop("admin_unlocked", None)
+            is_authenticated = False
+            flash("Admin ledger locked.")
+            return redirect(url_for("admin.view_bookings"))
+
+        elif action == "reset_bookings":
+            if is_authenticated and constant_time_equals(entered_pass, current_app.config["ADMIN_RESET_PASSWORD"]):
+                try:
+                    purge_all_records(current_app.extensions["supabase"])
+                    flash("All booking records and seat holds have been securely purged.")
+                except Exception as e:
+                    print("Wipe error:", repr(e))
+                    flash("Failed to wipe database records.")
+            else:
+                flash("Unauthorized reset attempt.")
+
+        elif action == "send_report":
+            if is_authenticated:
+                try:
+                    summary = send_daily_revenue_report(
+                        current_app.config, current_app.extensions["supabase"]
+                    )
+                    if summary["email_sent"]:
+                        flash(
+                            f"Daily briefing emailed ({summary['date']}: {summary['total_tickets']} bookings, "
+                            f"Rs. {summary['total_revenue']:,.2f})."
+                        )
+                    else:
+                        flash(
+                            f"Report calculated ({summary['date']}: {summary['total_tickets']} bookings, "
+                            f"Rs. {summary['total_revenue']:,.2f}), but email dispatch is not configured or failed."
+                        )
+                except Exception as e:
+                    print("Report generation error:", repr(e))
+                    flash("Report generation failed.")
+            else:
+                flash("Unauthorized report request.")
+
+    if is_authenticated:
+        try:
+            all_bookings = get_all_bookings(current_app.extensions["supabase"])
+        except Exception as e:
+            print("Supabase fetch error:", repr(e))
+            all_bookings = []
+            flash("Failed to load live bookings from Supabase.")
+
+        stats["total_bookings"] = len(all_bookings)
+        for b in all_bookings:
+            raw_seats = b.get("seats") or ""
+            stats["total_seats"] += len([s for s in str(raw_seats).split(",") if s.strip()])
+            try:
+                stats["total_revenue"] += float(b.get("total_price") or 0.0)
+            except (ValueError, TypeError):
+                pass
+            if b.get("checked_in_at"):
+                stats["checked_in"] += 1
+
+    return render_template(
+        "bookings.html",
+        bookings=all_bookings,
+        is_authenticated=is_authenticated,
+        stats=stats,
+    )
