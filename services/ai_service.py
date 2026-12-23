@@ -1,12 +1,15 @@
 """Google Gemini AI concierge (Lumière) service with safe output rendering."""
 
 import html
+import logging
 import re
 from datetime import datetime
 from urllib.parse import quote
 
-from data import FOOD_MENU, MOVIES
+from data import FOOD_MENU, MOVIES, is_show_started
 from services.supabase_service import get_booked_seat_counts_by_date
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CANDIDATE_MODELS = [
     "gemini-flash-latest",
@@ -15,9 +18,8 @@ DEFAULT_CANDIDATE_MODELS = [
     "gemini-2.0-flash",
 ]
 
-SAFE_BOOKING_LINK_RE = re.compile(
-    r"\[BOOK:(\d+):([^\]\r\n]{1,20})\]"
-)
+SAFE_BOOKING_LINK_RE = re.compile(r"\[BOOK:(\d+):([^\]\r\n]{1,20})\]")
+GREETING_RE = re.compile(r"\b(hi|hello|hey|greetings)\b", re.IGNORECASE)
 
 
 def init_gemini_client(api_key):
@@ -39,19 +41,15 @@ def init_gemini_client(api_key):
                 if ("flash" in lower or "pro" in lower) and name not in models:
                     models.append(name)
         except Exception as list_err:
-            print(">>> Could not query Gemini model list:", repr(list_err))
+            logger.warning("Could not query Gemini model list: %r", list_err)
         return client, models
     except Exception as init_err:
-        print(">>> Could not initialize Gemini client:", repr(init_err))
+        logger.warning("Could not initialize Gemini client: %r", init_err)
         return None, models
 
 
 def sanitize_ai_reply(raw_text):
-    """Escape all HTML from model output and allow only safe internal booking tokens.
-
-    The model is instructed to emit tokens like [BOOK:0:07:30 PM]. Any raw HTML
-    returned by the model (or injected via user prompt) is strictly escaped.
-    """
+    """Escape all HTML from model output and allow only safe internal booking tokens."""
     escaped = html.escape(str(raw_text or "").strip())
 
     def _replace_booking_token(match):
@@ -64,21 +62,34 @@ def sanitize_ai_reply(raw_text):
     return rendered.replace("\n", "<br>")
 
 
-def build_concierge_reply(user_query, gemini_client, candidate_models, supabase, ist_zone, total_seats_per_show):
+def build_concierge_reply(
+    user_query,
+    gemini_client,
+    candidate_models,
+    supabase,
+    ist_zone,
+    total_seats_per_show,
+    movies=None,
+):
     """Return a sanitized HTML reply for Lumière AI Concierge."""
-    show_date = datetime.now(ist_zone).strftime("%Y-%m-%d")
+    catalog = movies if movies is not None else MOVIES
+    now_ist = datetime.now(ist_zone)
+    show_date = now_ist.strftime("%Y-%m-%d")
     booked_counts = {}
     if supabase:
         try:
             booked_counts = get_booked_seat_counts_by_date(supabase, show_date)
         except Exception as sb_err:
-            print("AI seat count warning:", repr(sb_err))
+            logger.warning("AI seat count warning: %r", sb_err)
 
     movie_context = []
-    for m in MOVIES:
+    for m in catalog:
         m_id = m["id"]
         timing_breakdown = []
         for t in m.get("times", []):
+            if is_show_started(show_date, t, ist_zone, now_ist=now_ist):
+                timing_breakdown.append(f"{t} (started)")
+                continue
             key = f"{m_id}_{t.strip().lower()}"
             available = max(0, total_seats_per_show - booked_counts.get(key, 0))
             timing_breakdown.append(f"{t} ({available} seats left)")
@@ -99,13 +110,14 @@ FOOD & BEVERAGES MENU (100% Pure Veg):
 
 CINEMA POLICIES:
 - Hall Capacity: {total_seats_per_show} seats.
-- Active 7-minute seat hold during selection.
+- Active 7-minute seat hold during selection (one active show per visitor).
 - Laser 4K projection & Dolby Atmos audio.
+- Demo booking mode: no real payment is charged.
 
 INSTRUCTIONS:
 1. Respond in plain text only — DO NOT output raw HTML tags or markdown links.
 2. Quote admission prices and live remaining seats directly from the list above.
-3. When recommending a showtime, include a booking token in the exact format: [BOOK:MOVIE_ID:SHOW_TIME] (for example: [BOOK:0:07:30 PM]).
+3. Only recommend upcoming (not started) showtimes today. When recommending one, include: [BOOK:MOVIE_ID:SHOW_TIME] (for example: [BOOK:0:04:00 PM]).
 4. Keep replies crisp and helpful (2 to 4 sentences).
 """
 
@@ -127,25 +139,32 @@ INSTRUCTIONS:
                     if response and response.text:
                         return sanitize_ai_reply(response.text)
                 except Exception as g_err:
-                    print(f"Concierge model {model_name} failed:", repr(g_err))
+                    logger.warning("Concierge model %s failed: %r", model_name, g_err)
                     continue
         except Exception as import_err:
-            print("Gemini types import warning:", repr(import_err))
+            logger.warning("Gemini types import warning: %r", import_err)
 
-    # Deterministic safe fallback when Gemini is unavailable or not configured
+    # Deterministic safe fallback — whole-word greeting check prevents matching "hi" inside "which"
     q = user_query.lower()
-    if any(w in q for w in ("hi", "hello", "hey")):
+    if GREETING_RE.search(q):
         return (
             "Welcome to TJP Cinema! I am Lumière, your VIP Concierge. "
             "Ask me about today's showtimes, live seat availability, or our Pure-Veg snack bar."
         )
-    for m in MOVIES:
-        keywords = [w for w in m["title"].lower().replace(":", " ").replace("(", " ").replace(")", " ").split() if len(w) > 3]
+    for m in catalog:
+        keywords = [
+            w for w in m["title"].lower().replace(":", " ").replace("(", " ").replace(")", " ").split()
+            if len(w) > 3
+        ]
         if any(k in q for k in keywords):
-            first_time = m["times"][0]
+            upcoming = [t for t in m["times"] if not is_show_started(show_date, t, ist_zone, now_ist=now_ist)]
+            if upcoming:
+                return sanitize_ai_reply(
+                    f"{m['title']} is playing in {m['screen']} at Rs. {m['price']:.0f}. "
+                    f"Next upcoming show: [BOOK:{m['id']}:{upcoming[0]}]"
+                )
             return sanitize_ai_reply(
-                f"{m['title']} is playing in {m['screen']} at Rs. {m['price']:.0f}. "
-                f"Next showtime: [BOOK:{m['id']}:{first_time}]"
+                f"All of today's shows for {m['title']} have started. Please pick another date for pre-booking!"
             )
 
     return "Lumière is temporarily refreshing box office connections. Please pick a showtime on the main screen!"

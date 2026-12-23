@@ -1,7 +1,10 @@
-"""Admin ledger and gate scanner routes."""
+"""Admin ledger and gate scanner routes with rate limiting and atomic check-in."""
 
+import logging
 from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
 
+from data import evaluate_ticket_window
+from extensions import limiter
 from services.email_service import send_daily_revenue_report
 from services.security import (
     admin_required,
@@ -15,6 +18,7 @@ from services.supabase_service import (
     purge_all_records,
 )
 
+logger = logging.getLogger(__name__)
 admin_bp = Blueprint("admin", __name__)
 
 
@@ -54,12 +58,31 @@ def scan_ticket():
                         f"Already checked in at {ticket_data['checked_in_at']}. Do not admit again.",
                     )
                 else:
-                    now_iso = mark_ticket_checked_in(supabase, parsed_id)
-                    ticket_data["checked_in_at"] = now_iso
-                    suffix = " (QR Signature Verified)" if verify_mode == "SIGNED_VALID" else " (Manual ID Lookup)"
-                    scan_status = ("VALID", f"Check-in successful! Welcome to TJP Cinema.{suffix}")
+                    window_code, window_msg = evaluate_ticket_window(
+                        ticket_data.get("show_date"),
+                        ticket_data.get("show_time"),
+                        current_app.config["IST_ZONE"],
+                        grace_hours=current_app.config["CHECKIN_GRACE_HOURS"],
+                    )
+                    if window_code != "OK":
+                        status_label = "EXPIRED" if window_code == "EXPIRED" else "WRONG_DATE"
+                        scan_status = (status_label, window_msg)
+                    else:
+                        # Single atomic conditional update prevents two scanners admitting the same ticket
+                        checked_in_at = mark_ticket_checked_in(supabase, parsed_id)
+                        if checked_in_at is None:
+                            refreshed = get_booking_by_ticket_id(supabase, parsed_id) or ticket_data
+                            ticket_data = refreshed
+                            scan_status = (
+                                "ALREADY_USED",
+                                f"Already checked in at {refreshed.get('checked_in_at') or 'just now'} by another scanner. Do not admit again.",
+                            )
+                        else:
+                            ticket_data["checked_in_at"] = checked_in_at
+                            suffix = " (QR Signature Verified)" if verify_mode == "SIGNED_VALID" else " (Manual ID Lookup)"
+                            scan_status = ("VALID", f"Check-in successful! Welcome to TJP Cinema.{suffix}")
             except Exception as e:
-                print("Scan error:", repr(e))
+                logger.error("Scan error: %r", e)
                 scan_status = ("ERROR", "Error processing ticket scan. Please try again.")
 
     return render_template(
@@ -72,6 +95,11 @@ def scan_ticket():
 
 
 @admin_bp.route("/bookings", methods=["GET", "POST"])
+@limiter.limit(
+    lambda: current_app.config["RATELIMIT_LOGIN"],
+    methods=["POST"],
+    exempt_when=lambda: request.form.get("action", "authenticate") not in {"authenticate", "reset_bookings"},
+)
 def view_bookings():
     is_authenticated = bool(session.get("admin_unlocked", False))
     all_bookings = []
@@ -97,6 +125,7 @@ def view_bookings():
                 is_authenticated = True
                 flash("Admin ledger unlocked for this session.")
             else:
+                logger.warning("Failed admin login attempt.")
                 flash("Incorrect admin passcode.")
 
         elif action == "logout":
@@ -111,9 +140,10 @@ def view_bookings():
                     purge_all_records(current_app.extensions["supabase"])
                     flash("All booking records and seat holds have been securely purged.")
                 except Exception as e:
-                    print("Wipe error:", repr(e))
+                    logger.error("Wipe error: %r", e)
                     flash("Failed to wipe database records.")
             else:
+                logger.warning("Unauthorized database reset attempt.")
                 flash("Unauthorized reset attempt.")
 
         elif action == "send_report":
@@ -133,7 +163,7 @@ def view_bookings():
                             f"Rs. {summary['total_revenue']:,.2f}), but email dispatch is not configured or failed."
                         )
                 except Exception as e:
-                    print("Report generation error:", repr(e))
+                    logger.error("Report generation error: %r", e)
                     flash("Report generation failed.")
             else:
                 flash("Unauthorized report request.")
@@ -142,7 +172,7 @@ def view_bookings():
         try:
             all_bookings = get_all_bookings(current_app.extensions["supabase"])
         except Exception as e:
-            print("Supabase fetch error:", repr(e))
+            logger.error("Supabase fetch error: %r", e)
             all_bookings = []
             flash("Failed to load live bookings from Supabase.")
 

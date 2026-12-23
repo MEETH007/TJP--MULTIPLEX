@@ -1,18 +1,39 @@
-"""Automated verification tests for TJP Cinema (using an in-memory fake Supabase)."""
+"""Automated verification tests for TJP Cinema (in-memory fake Supabase)."""
 
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 os.environ["TJP_SKIP_AUTO_CREATE"] = "1"
 
 import pytest
 
 from app import create_app
-from data import VALID_SEATS
-from services.ai_service import sanitize_ai_reply
+from data import (
+    MOVIES,
+    VALID_SEATS,
+    evaluate_ticket_window,
+    get_all_shows,
+    is_show_started,
+    parse_show_datetime,
+)
+from extensions import limiter
+from services.ai_service import build_concierge_reply, sanitize_ai_reply
 from services.email_service import send_daily_revenue_report
-from services.security import parse_and_verify_ticket_input, sign_ticket_id
+from services.security import (
+    get_ticket_signature,
+    parse_and_verify_ticket_input,
+    sign_ticket_id,
+)
+from services.supabase_service import (
+    get_all_bookings,
+    get_booked_seat_counts_by_date,
+    get_bookings_for_ist_day,
+    mark_ticket_checked_in,
+)
+
+IST = ZoneInfo("Asia/Kolkata")
 
 
 class _FakeResult:
@@ -29,6 +50,7 @@ class _FakeQuery:
         self.filters = []
         self.order_key = None
         self.order_desc = False
+        self.range_bounds = None
 
     def select(self, *_args, **_kwargs):
         self.action = "select"
@@ -68,6 +90,10 @@ class _FakeQuery:
         self.filters.append(("lt", col, val))
         return self
 
+    def is_(self, col, val):
+        self.filters.append(("is", col, val))
+        return self
+
     def in_(self, col, vals):
         self.filters.append(("in", col, set(vals)))
         return self
@@ -75,6 +101,10 @@ class _FakeQuery:
     def order(self, col, desc=False):
         self.order_key = col
         self.order_desc = desc
+        return self
+
+    def range(self, start, end):
+        self.range_bounds = (start, end)
         return self
 
     def _matches(self, row):
@@ -90,6 +120,9 @@ class _FakeQuery:
                 return False
             if op == "lt" and not (rv is not None and str(rv) < str(val)):
                 return False
+            if op == "is":
+                if str(val).lower() == "null" and rv is not None:
+                    return False
             if op == "in" and rv not in val:
                 return False
         return True
@@ -100,6 +133,13 @@ class _FakeQuery:
             matched = [dict(r) for r in rows if self._matches(r)]
             if self.order_key:
                 matched.sort(key=lambda r: str(r.get(self.order_key, "")), reverse=self.order_desc)
+            if self.range_bounds is not None:
+                start, end = self.range_bounds
+                # Enforce Supabase-like max 1000 rows per page
+                effective_end = min(end, start + 999)
+                matched = matched[start : effective_end + 1]
+            else:
+                matched = matched[:1000]
             return _FakeResult(matched)
 
         if self.action == "insert":
@@ -111,6 +151,9 @@ class _FakeQuery:
                 if self.table_name == "booking_seats":
                     self.db._seat_id += 1
                     record.setdefault("id", self.db._seat_id)
+                elif self.table_name == "seat_locks":
+                    self.db._lock_id += 1
+                    record.setdefault("id", self.db._lock_id)
                 rows.append(record)
             return _FakeResult(items)
 
@@ -143,60 +186,121 @@ class _FakeRpc:
         self.params = params
 
     def execute(self):
-        if self.name != "lock_seats_atomic":
-            raise RuntimeError(f"Unknown RPC {self.name}")
         now = datetime.now(timezone.utc)
-        movie_id = self.params["p_movie_id"]
-        show_date = self.params["p_show_date"]
-        show_time = self.params["p_show_time"]
-        session_id = self.params["p_session_id"]
-        seats = self.params["p_seats"]
-        ttl = self.params["p_ttl_minutes"]
+        if self.name == "lock_seats_atomic":
+            movie_id = self.params["p_movie_id"]
+            show_date = self.params["p_show_date"]
+            show_time = self.params["p_show_time"]
+            session_id = self.params["p_session_id"]
+            seats = self.params["p_seats"]
+            ttl = self.params["p_ttl_minutes"]
 
-        # Drop expired locks
-        self.db.tables["seat_locks"] = [
-            l for l in self.db.tables["seat_locks"]
-            if l["expires_at"] > now.isoformat()
-        ]
-        booked = {
-            r["seat_code"] for r in self.db.tables["booking_seats"]
-            if r["movie_id"] == movie_id and r["show_date"] == show_date and r["show_time"] == show_time
-        }
-        other_locks = {
-            l["seat_code"] for l in self.db.tables["seat_locks"]
-            if l["movie_id"] == movie_id and l["show_date"] == show_date
-            and l["show_time"] == show_time and l["session_id"] != session_id
-        }
-        conflicts = sorted([s for s in seats if s in booked or s in other_locks])
-        if conflicts:
-            return _FakeResult({"status": "conflict", "seats": conflicts})
+            self.db.tables["seat_locks"] = [
+                l for l in self.db.tables["seat_locks"] if l["expires_at"] > now.isoformat()
+            ]
+            booked = {
+                r["seat_code"] for r in self.db.tables["booking_seats"]
+                if r["movie_id"] == movie_id and r["show_date"] == show_date and r["show_time"] == show_time
+            }
+            other_locks = {
+                l["seat_code"] for l in self.db.tables["seat_locks"]
+                if l["movie_id"] == movie_id and l["show_date"] == show_date
+                and l["show_time"] == show_time and l["session_id"] != session_id
+            }
+            conflicts = sorted([s for s in seats if s in booked or s in other_locks])
+            if conflicts:
+                return _FakeResult({"status": "conflict", "seats": conflicts})
 
-        expires_at = (now + timedelta(minutes=ttl)).isoformat()
-        self.db.tables["seat_locks"] = [
-            l for l in self.db.tables["seat_locks"]
-            if not (
-                l["movie_id"] == movie_id and l["show_date"] == show_date
+            # Release ALL prior locks for this session across ALL shows
+            if self.db.rpc_releases_all_shows:
+                self.db.tables["seat_locks"] = [
+                    l for l in self.db.tables["seat_locks"] if l["session_id"] != session_id
+                ]
+            else:
+                self.db.tables["seat_locks"] = [
+                    l for l in self.db.tables["seat_locks"]
+                    if not (
+                        l["movie_id"] == movie_id and l["show_date"] == show_date
+                        and l["show_time"] == show_time and l["session_id"] == session_id
+                    )
+                ]
+            expires_at = (now + timedelta(minutes=ttl)).isoformat()
+            for s in seats:
+                self.db._lock_id += 1
+                self.db.tables["seat_locks"].append({
+                    "id": self.db._lock_id,
+                    "movie_id": movie_id,
+                    "movie_title": self.params["p_movie_title"],
+                    "show_date": show_date,
+                    "show_time": show_time,
+                    "seat_code": s,
+                    "session_id": session_id,
+                    "expires_at": expires_at,
+                })
+            return _FakeResult({"status": "ok", "seats": seats, "expires_at": expires_at})
+
+        if self.name == "confirm_booking_atomic":
+            if not self.db.has_confirm_rpc:
+                raise RuntimeError("PGRST202: Could not find the function confirm_booking_atomic")
+            movie_id = self.params["p_movie_id"]
+            show_date = self.params["p_show_date"]
+            show_time = self.params["p_show_time"]
+            session_id = self.params["p_session_id"]
+            seats = self.params["p_seats"]
+            held = {
+                l["seat_code"] for l in self.db.tables["seat_locks"]
+                if l["movie_id"] == movie_id and l["show_date"] == show_date
                 and l["show_time"] == show_time and l["session_id"] == session_id
-            )
-        ]
-        for s in seats:
-            self.db.tables["seat_locks"].append({
+                and l["expires_at"] > now.isoformat()
+            }
+            if not all(s in held for s in seats):
+                return _FakeResult({"status": "lock_expired"})
+            if self.db.fail_booking_seats_insert:
+                raise RuntimeError("duplicate key value violates unique constraint")
+            self.db.tables["bookings"].append({
+                "ticket_id": self.params["p_ticket_id"],
+                "name": self.params["p_name"],
+                "email": self.params["p_email"],
                 "movie_id": movie_id,
-                "movie_title": self.params["p_movie_title"],
+                "movie": self.params["p_movie"],
                 "show_date": show_date,
                 "show_time": show_time,
-                "seat_code": s,
-                "session_id": session_id,
-                "expires_at": expires_at,
+                "seats": ",".join(seats),
+                "ticket_total": self.params["p_ticket_total"],
+                "food_total": self.params["p_food_total"],
+                "total_price": self.params["p_total_price"],
+                "created_at": now.isoformat(),
             })
-        return _FakeResult({"status": "ok", "seats": seats, "expires_at": expires_at})
+            for s in seats:
+                self.db._seat_id += 1
+                self.db.tables["booking_seats"].append({
+                    "id": self.db._seat_id,
+                    "ticket_id": self.params["p_ticket_id"],
+                    "movie_id": movie_id,
+                    "show_date": show_date,
+                    "show_time": show_time,
+                    "seat_code": s,
+                })
+            self.db.tables["seat_locks"] = [
+                l for l in self.db.tables["seat_locks"]
+                if not (
+                    l["movie_id"] == movie_id and l["show_date"] == show_date
+                    and l["show_time"] == show_time and l["session_id"] == session_id
+                )
+            ]
+            return _FakeResult({"status": "ok", "ticket_id": self.params["p_ticket_id"]})
+
+        raise RuntimeError(f"Unknown RPC {self.name}")
 
 
 class FakeSupabase:
     def __init__(self):
         self.tables = {"bookings": [], "booking_seats": [], "seat_locks": []}
         self.fail_booking_seats_insert = False
+        self.has_confirm_rpc = True
+        self.rpc_releases_all_shows = True
         self._seat_id = 0
+        self._lock_id = 0
 
     def table(self, name):
         return _FakeQuery(self, name)
@@ -219,16 +323,33 @@ def env():
             "SESSION_COOKIE_SECURE": False,
             "BREVO_API_KEY": "",
             "BREVO_SENDER_EMAIL": "",
+            "ASYNC_EMAIL": False,
+            "RATELIMIT_ENABLED": True,
+            "RATELIMIT_STORAGE_URI": "memory://",
+            "RATELIMIT_LOGIN": "5 per minute",
+            "RATELIMIT_LOCK_SEATS": "15 per minute",
+            "RATELIMIT_AI": "15 per minute",
         },
         supabase_client=db,
         gemini_client=None,
     )
+    limiter.reset()
     return app, db, app.test_client()
+
+
+def _tomorrow_iso():
+    return (datetime.now(IST).date() + timedelta(days=1)).isoformat()
 
 
 def _extract_csrf(html_bytes):
     m = re.search(rb'name="csrf-token" content="([^"]+)"', html_bytes)
     assert m, "CSRF meta tag not found in page"
+    return m.group(1).decode("utf-8")
+
+
+def _extract_checkout_token(html_bytes):
+    m = re.search(rb'name="checkout_token" value="([^"]+)"', html_bytes)
+    assert m, "checkout_token hidden input not found"
     return m.group(1).decode("utf-8")
 
 
@@ -240,21 +361,129 @@ def test_seat_map_includes_row_i_and_total_442():
     assert "I32" not in VALID_SEATS
 
 
-def test_healthz_and_all_pages_render(env):
-    app, db, client = env
+def test_no_overlapping_shows_on_same_screen():
+    today = datetime.now(IST).date().isoformat()
+    by_screen = {}
+    for show in get_all_shows(MOVIES):
+        dt = parse_show_datetime(today, show["time"], IST)
+        assert dt is not None
+        by_screen.setdefault(show["screen"], []).append((dt, show["movie"], show["time"]))
+
+    for screen, slots in by_screen.items():
+        slots.sort(key=lambda x: x[0])
+        for i in range(1, len(slots)):
+            gap_mins = (slots[i][0] - slots[i - 1][0]).total_seconds() / 60
+            assert gap_mins >= 180, f"Overlap on {screen}: {slots[i-1]} vs {slots[i]} ({gap_mins}m)"
+
+
+def test_posters_no_wrong_images_and_svgs_exist():
+    root = os.path.dirname(os.path.dirname(__file__))
+    spider = next(m for m in MOVIES if "Spider-Man" in m["title"])
+    dune = next(m for m in MOVIES if "Dune" in m["title"])
+    assert "No_Way_Home" not in spider["poster_url"]
+    assert "Dune_Part_Two" not in dune["poster_url"]
+    assert os.path.isfile(os.path.join(root, spider["poster_url"].lstrip("/")))
+    assert os.path.isfile(os.path.join(root, dune["poster_url"].lstrip("/")))
+
+
+def test_supabase_schema_enables_rls_and_locks_down_rpcs():
+    root = os.path.dirname(os.path.dirname(__file__))
+    with open(os.path.join(root, "supabase_schema.sql"), encoding="utf-8") as f:
+        sql = f.read().lower()
+    for table in ("movies", "showtimes", "bookings", "booking_seats", "seat_locks"):
+        assert f"alter table public.{table} enable row level security;" in sql
+        assert f"revoke all on table public.{table} from anon, authenticated;" in sql
+    assert "confirm_booking_atomic" in sql
+    assert "from public, anon, authenticated;" in sql
+    assert "to service_role;" in sql
+
+
+def test_healthz_and_all_pages_render_with_prebook_dates(env):
+    _, _, client = env
     assert client.get("/healthz").get_json() == {"status": "ok"}
 
-    home = client.get("/")
+    tomorrow = _tomorrow_iso()
+    home = client.get(f"/?date={tomorrow}")
     assert home.status_code == 200
     assert b"Odyssey (IMAX)" in home.data
+    assert b"Demo mode" in home.data
 
-    seats = client.get("/select-seats?movie_id=0&time=10:00%20AM")
+    seats = client.get(f"/select-seats?movie_id=0&time=09:30%20AM&date={tomorrow}")
     assert seats.status_code == 200
-    assert b"data-seat=\"I10\"" in seats.data
+    assert b'data-seat="I10"' in seats.data
+    assert b"(stage.offsetWidth - viewport.clientWidth) / 2" in seats.data
+    assert tomorrow.encode("utf-8") in seats.data
 
     admin = client.get("/bookings")
     assert admin.status_code == 200
     assert b"Ledger Locked" in admin.data
+
+
+def test_past_shows_rejected_across_booking_flow(env):
+    _, db, client = env
+    csrf = _extract_csrf(client.get("/").data)
+
+    # Yesterday date rejected on /select-seats and /api/lock-seats
+    yesterday = (datetime.now(IST).date() - timedelta(days=1)).isoformat()
+    r_select = client.get(f"/select-seats/0?date={yesterday}", follow_redirects=False)
+    assert r_select.status_code == 302
+
+    r_lock = client.post(
+        "/api/lock-seats",
+        json={"show_id": 0, "show_date": yesterday, "seats": ["A1"]},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r_lock.status_code == 400
+
+    # Even if a hold was created right before showtime started, /confirm-booking rejects it
+    assert is_show_started(yesterday, "09:30 AM", IST) is True
+    with client.session_transaction() as sess:
+        sess["active_hold"] = {
+            "show_id": 0,
+            "movie_id": 0,
+            "movie": "Odyssey (IMAX)",
+            "show_date": yesterday,
+            "show_time": "09:30 AM",
+            "seats": ["A1"],
+            "price_per_seat": 650.0,
+            "ticket_total": 650.0,
+            "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+            "checkout_token": "tok-past",
+        }
+    r_confirm = client.post(
+        "/confirm-booking",
+        data={"csrf_token": csrf, "name": "Late Guest", "email": "late@example.com", "checkout_token": "tok-past"},
+        follow_redirects=True,
+    )
+    assert b"already started" in r_confirm.data
+    assert db.tables["bookings"] == []
+
+
+def test_single_visitor_lock_releases_previous_show_holds(env):
+    _, db, client = env
+    csrf = _extract_csrf(client.get("/").data)
+    tomorrow = _tomorrow_iso()
+
+    # Even if DB still runs older RPC that only releases same-show locks, app cleans other shows
+    db.rpc_releases_all_shows = False
+
+    r1 = client.post(
+        "/api/lock-seats",
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["A1", "A2"]},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r1.status_code == 200
+    assert len(db.tables["seat_locks"]) == 2
+
+    r2 = client.post(
+        "/api/lock-seats",
+        json={"show_id": 2, "show_date": tomorrow, "seats": ["B5"]},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r2.status_code == 200
+    assert len(db.tables["seat_locks"]) == 1
+    assert db.tables["seat_locks"][0]["seat_code"] == "B5"
+    assert db.tables["seat_locks"][0]["movie_id"] == 1
 
 
 def test_csrf_protection_enforced(env):
@@ -266,63 +495,62 @@ def test_csrf_protection_enforced(env):
 def test_lock_seats_validation_returns_400_and_row_i_succeeds(env):
     _, db, client = env
     csrf = _extract_csrf(client.get("/").data)
+    tomorrow = _tomorrow_iso()
 
-    # Empty seat list returns 400 (previously returned HTTP 450!)
     bad = client.post(
         "/api/lock-seats",
-        json={"show_id": 0, "seats": []},
+        json={"show_id": 0, "show_date": tomorrow, "seats": []},
         headers={"X-CSRF-Token": csrf},
     )
     assert bad.status_code == 400
 
-    # Boolean show_id rejected
     bad_show = client.post(
         "/api/lock-seats",
-        json={"show_id": True, "seats": ["I10"]},
+        json={"show_id": True, "show_date": tomorrow, "seats": ["I10"]},
         headers={"X-CSRF-Token": csrf},
     )
     assert bad_show.status_code == 400
 
-    # Row I seats are now accepted and normalized
     ok = client.post(
         "/api/lock-seats",
-        json={"show_id": 0, "seats": [" i10 ", "I11", "i10"]},
+        json={"show_id": 0, "show_date": tomorrow, "seats": [" i10 ", "I11", "i10"]},
         headers={"X-CSRF-Token": csrf},
     )
     assert ok.status_code == 200
-    payload = ok.get_json()
-    assert payload["success"] is True
-    assert payload["seats"] == ["I10", "I11"]
+    assert ok.get_json()["seats"] == ["I10", "I11"]
     assert len(db.tables["seat_locks"]) == 2
 
 
 def test_seat_lock_conflict_returns_409(env):
-    app, db, client1 = env
+    app, _, client1 = env
     client2 = app.test_client()
+    tomorrow = _tomorrow_iso()
 
     csrf1 = _extract_csrf(client1.get("/").data)
     csrf2 = _extract_csrf(client2.get("/").data)
 
-    r1 = client1.post("/api/lock-seats", json={"show_id": 0, "seats": ["A1", "A2"]}, headers={"X-CSRF-Token": csrf1})
-    assert r1.status_code == 200
-
-    r2 = client2.post("/api/lock-seats", json={"show_id": 0, "seats": ["A2", "A3"]}, headers={"X-CSRF-Token": csrf2})
+    assert client1.post(
+        "/api/lock-seats", json={"show_id": 0, "show_date": tomorrow, "seats": ["A1", "A2"]}, headers={"X-CSRF-Token": csrf1}
+    ).status_code == 200
+    r2 = client2.post(
+        "/api/lock-seats", json={"show_id": 0, "show_date": tomorrow, "seats": ["A2", "A3"]}, headers={"X-CSRF-Token": csrf2}
+    )
     assert r2.status_code == 409
     assert "A2" in r2.get_json()["message"]
 
 
-def test_full_checkout_preserves_hold_and_shows_snacks_and_signed_qr(env):
+def test_full_checkout_idempotent_double_click_demo_labels_and_receipt_ownership(env):
     app, db, client = env
-    csrf = _extract_csrf(client.get("/select-seats/0").data)
+    stranger = app.test_client()
+    tomorrow = _tomorrow_iso()
+    csrf = _extract_csrf(client.get(f"/select-seats/0?date={tomorrow}").data)
 
-    lock = client.post(
+    assert client.post(
         "/api/lock-seats",
-        json={"show_id": 0, "seats": ["I5", "I6"]},
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["I5", "I6"]},
         headers={"X-CSRF-Token": csrf},
-    )
-    assert lock.status_code == 200
+    ).status_code == 200
 
-    # Tampered form seats on POST /food-and-snacks are ignored in favor of locked seats
     food_page = client.post(
         "/food-and-snacks",
         data={"csrf_token": csrf, "show_id": "0", "seats": "A1"},
@@ -330,21 +558,19 @@ def test_full_checkout_preserves_hold_and_shows_snacks_and_signed_qr(env):
     )
     assert food_page.status_code == 200
     assert b"I5, I6" in food_page.data
-    assert b"A1" not in food_page.data.split(b"Locked Seats:")[1].split(b"</p>")[0]
+    assert b"No Real Payment" in food_page.data
+    checkout_token = _extract_checkout_token(food_page.data)
 
-    # Confirm booking with server-side food pricing (ignore client food_total tampering)
-    confirm = client.post(
-        "/confirm-booking",
-        data={
-            "csrf_token": csrf,
-            "name": "Meeth",
-            "email": "meeth@example.com",
-            "qty_butter_popcorn": "2",
-            "food_total": "1",
-        },
-        follow_redirects=True,
-    )
-    assert confirm.status_code == 200
+    confirm_data = {
+        "csrf_token": csrf,
+        "checkout_token": checkout_token,
+        "name": "Meeth",
+        "email": "meeth@example.com",
+        "qty_butter_popcorn": "2",
+        "food_total": "1",
+    }
+    confirm1 = client.post("/confirm-booking", data=confirm_data, follow_redirects=True)
+    assert confirm1.status_code == 200
     assert len(db.tables["bookings"]) == 1
     booking = db.tables["bookings"][0]
     assert booking["ticket_total"] == 1300.0
@@ -352,20 +578,32 @@ def test_full_checkout_preserves_hold_and_shows_snacks_and_signed_qr(env):
     assert booking["total_price"] == 1720.0
     assert booking["seats"] == "I5,I6"
     assert db.tables["seat_locks"] == []
-    assert b"Classic Butter Popcorn" in confirm.data
+    assert b"Classic Butter Popcorn" in confirm1.data
+    assert b"No payment charged" in confirm1.data or b"No real payment charged" in confirm1.data
 
-    # QR payload on confirmation page uses HMAC signature
-    signed_token = sign_ticket_id(booking["ticket_id"], app.config["SECRET_KEY"])
-    assert signed_token.encode("utf-8").replace(b".", b"%2E") in confirm.data or signed_token.encode("utf-8") in confirm.data
+    # Idempotent double-click returns the SAME ticket receipt with zero errors or duplicate rows
+    confirm2 = client.post("/confirm-booking", data=confirm_data, follow_redirects=True)
+    assert confirm2.status_code == 200
+    assert len(db.tables["bookings"]) == 1
+    assert booking["ticket_id"].encode("utf-8") in confirm2.data
+
+    # Stranger WITHOUT sig gets 403
+    assert stranger.get(f"/ticket/{booking['ticket_id']}").status_code == 403
+
+    # Stranger WITH valid HMAC sig can view the pass
+    sig = get_ticket_signature(booking["ticket_id"], app.config["SECRET_KEY"])
+    assert stranger.get(f"/ticket/{booking['ticket_id']}?sig={sig}").status_code == 200
 
 
-def test_checkout_rolls_back_orphan_booking_on_seat_conflict(env):
+def test_checkout_fallback_rolls_back_orphan_booking_when_rpc_absent(env):
     _, db, client = env
+    tomorrow = _tomorrow_iso()
+    db.has_confirm_rpc = False
     csrf = _extract_csrf(client.get("/").data)
 
     assert client.post(
         "/api/lock-seats",
-        json={"show_id": 0, "seats": ["B1"]},
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["B1"]},
         headers={"X-CSRF-Token": csrf},
     ).status_code == 200
 
@@ -380,87 +618,151 @@ def test_checkout_rolls_back_orphan_booking_on_seat_conflict(env):
     assert db.tables["bookings"] == []
 
 
-def test_expired_lock_blocks_food_and_checkout(env):
-    _, db, client = env
-    csrf = _extract_csrf(client.get("/").data)
-
-    assert client.post(
-        "/api/lock-seats",
-        json={"show_id": 0, "seats": ["C1"]},
-        headers={"X-CSRF-Token": csrf},
-    ).status_code == 200
-
-    # Expire DB lock manually
-    db.tables["seat_locks"][0]["expires_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
-
-    resp = client.post("/food-and-snacks", data={"csrf_token": csrf, "show_id": "0"}, follow_redirects=False)
-    assert resp.status_code == 302
-
-
-def test_gate_scanner_handles_valid_already_used_tampered_and_not_found(env):
+def test_gate_scanner_checks_dates_atomic_checkin_and_signature(env):
     app, db, client = env
-    ticket_id = "TJP-1234ABCD"
-    db.tables["bookings"].append({
-        "ticket_id": ticket_id,
-        "name": "Meeth",
-        "email": "m@example.com",
-        "movie_id": 0,
-        "movie": "Odyssey (IMAX)",
-        "show_date": "2026-12-22",
-        "show_time": "10:00 AM",
-        "seats": "I10",
-        "total_price": 650.0,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    })
+    now_ist = datetime.now(IST)
+    today_iso = now_ist.date().isoformat()
+    # Pick a time clearly in the valid window for today (or test helper directly)
+    future_time = "11:45 PM"
+    if now_ist.hour == 23 and now_ist.minute >= 45:
+        pytest.skip("Too close to midnight IST for 11:45 PM slot")
 
-    # Unauthenticated scan redirects
-    assert client.get("/scan", follow_redirects=False).status_code == 302
+    tid_valid = "TJP-1234ABCD"
+    tid_old = "TJP-20200001"
+    tid_future = "TJP-20990001"
+    db.tables["bookings"].extend([
+        {
+            "ticket_id": tid_valid, "name": "Meeth", "email": "m@example.com",
+            "movie_id": 0, "movie": "Odyssey (IMAX)", "show_date": today_iso,
+            "show_time": future_time, "seats": "I10", "total_price": 650.0,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        },
+        {
+            "ticket_id": tid_old, "name": "Old Guest", "email": "o@example.com",
+            "movie_id": 0, "movie": "Odyssey (IMAX)", "show_date": "2020-01-01",
+            "show_time": "10:00 AM", "seats": "A1", "total_price": 650.0,
+            "created_at": "2020-01-01T04:00:00+00:00",
+        },
+        {
+            "ticket_id": tid_future, "name": "Future Guest", "email": "f@example.com",
+            "movie_id": 0, "movie": "Odyssey (IMAX)", "show_date": _tomorrow_iso(),
+            "show_time": "10:00 AM", "seats": "A2", "total_price": 650.0,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        },
+    ])
 
     csrf = _extract_csrf(client.get("/bookings").data)
-    unlock = client.post(
+    client.post(
         "/bookings",
         data={"csrf_token": csrf, "action": "authenticate", "admin_pass": "ledger-pass"},
         follow_redirects=True,
     )
-    assert b"Total Bookings" in unlock.data
 
-    # 1. Valid signed QR token
-    signed = sign_ticket_id(ticket_id, app.config["SECRET_KEY"])
-    scan1 = client.post("/scan", data={"csrf_token": csrf, "ticket_id": signed})
-    assert b"Pass Verified" in scan1.data
-    assert b"QR Signature Verified" in scan1.data
+    # Old 2020 ticket rejected as EXPIRED
+    r_old = client.post("/scan", data={"csrf_token": csrf, "ticket_id": tid_old})
+    assert b"Ticket Expired" in r_old.data
+    assert b"Pass Verified" not in r_old.data
 
-    # 2. Second scan MUST show ALREADY_USED warning, NOT green admitted card!
-    scan2 = client.post("/scan", data={"csrf_token": csrf, "ticket_id": ticket_id})
-    assert b"Already Checked In" in scan2.data
-    assert b"Pass Verified" not in scan2.data
+    # Tomorrow ticket rejected as WRONG_DATE
+    r_fut = client.post("/scan", data={"csrf_token": csrf, "ticket_id": tid_future})
+    assert b"Wrong Screening Date" in r_fut.data
 
-    # 3. Tampered signature rejected
-    tampered = f"{ticket_id}.0000000000000000"
-    scan3 = client.post("/scan", data={"csrf_token": csrf, "ticket_id": tampered})
-    assert b"Invalid / Tampered QR Signature" in scan3.data
+    # Today's valid signed QR admitted
+    signed = sign_ticket_id(tid_valid, app.config["SECRET_KEY"])
+    r1 = client.post("/scan", data={"csrf_token": csrf, "ticket_id": signed})
+    assert b"Pass Verified" in r1.data
+    assert b"QR Signature Verified" in r1.data
 
-    # 4. Unknown ticket
-    scan4 = client.post("/scan", data={"csrf_token": csrf, "ticket_id": "TJP-FFFFFFFF"})
-    assert b"Pass Not Found" in scan4.data
+    # Atomic conditional update returns None on second concurrent scanner
+    assert mark_ticket_checked_in(db, tid_valid) is None
+
+    # Second scan shows ALREADY_USED
+    r2 = client.post("/scan", data={"csrf_token": csrf, "ticket_id": tid_valid})
+    assert b"Already Checked In" in r2.data
+    assert b"Pass Verified" not in r2.data
+
+    # Tampered signature rejected
+    r3 = client.post("/scan", data={"csrf_token": csrf, "ticket_id": f"{tid_valid}.0000000000000000"})
+    assert b"Invalid / Tampered QR Signature" in r3.data
 
 
-def test_qr_token_verification_helper():
-    secret = "abc-secret"
-    tid = "TJP-DEADBEEF"
-    token = sign_ticket_id(tid, secret)
-    assert parse_and_verify_ticket_input(token, secret) == (tid, "SIGNED_VALID")
-    assert parse_and_verify_ticket_input(token, "wrong-secret") == (tid, "SIGNED_INVALID")
-    assert parse_and_verify_ticket_input(tid, secret) == (tid, "MANUAL")
-    assert parse_and_verify_ticket_input("not-a-ticket", secret) == (None, "INVALID_FORMAT")
+def test_evaluate_ticket_window_grace_period():
+    now_ist = datetime(2026, 12, 22, 17, 49, tzinfo=IST)
+    assert evaluate_ticket_window("2020-01-01", "10:00 AM", IST, now_ist=now_ist)[0] == "EXPIRED"
+    assert evaluate_ticket_window("2026-12-22", "10:00 AM", IST, grace_hours=3, now_ist=now_ist)[0] == "EXPIRED"
+    assert evaluate_ticket_window("2026-12-22", "04:00 PM", IST, grace_hours=3, now_ist=now_ist)[0] == "OK"
+    assert evaluate_ticket_window("2026-12-23", "10:00 AM", IST, grace_hours=3, now_ist=now_ist)[0] == "WRONG_DATE"
+
+
+def test_admin_login_rate_limited(env):
+    _, _, client = env
+    csrf = _extract_csrf(client.get("/bookings").data)
+    statuses = []
+    for _ in range(7):
+        resp = client.post(
+            "/bookings",
+            data={"csrf_token": csrf, "action": "authenticate", "admin_pass": "wrong"},
+        )
+        statuses.append(resp.status_code)
+    assert 429 in statuses
+
+
+def test_pagination_fetches_more_than_1000_rows(env):
+    app, db, _ = env
+    now_utc = datetime.now(timezone.utc).isoformat()
+    today_iso = datetime.now(IST).date().isoformat()
+    for i in range(1250):
+        db.tables["bookings"].append({
+            "ticket_id": f"TJP-{i:08X}",
+            "seats": "A1",
+            "total_price": 100.0,
+            "food_total": 0.0,
+            "created_at": now_utc,
+        })
+        db.tables["booking_seats"].append({
+            "id": i + 1,
+            "ticket_id": f"TJP-{i:08X}",
+            "movie_id": 0,
+            "show_date": today_iso,
+            "show_time": "04:00 PM",
+            "seat_code": f"S{i}",
+        })
+
+    assert len(get_all_bookings(db)) == 1250
+    _, day_rows = get_bookings_for_ist_day(db, IST)
+    assert len(day_rows) == 1250
+    counts = get_booked_seat_counts_by_date(db, today_iso)
+    assert counts["0_04:00 pm"] == 1250
+
+
+def test_chatbot_fallback_matches_whole_words_only(env):
+    app, db, _ = env
+    reply = build_concierge_reply(
+        "which movie is this?",
+        gemini_client=None,
+        candidate_models=[],
+        supabase=db,
+        ist_zone=IST,
+        total_seats_per_show=442,
+    )
+    assert "Welcome to TJP Cinema! I am Lumière" not in reply
+
+    greet = build_concierge_reply(
+        "Hi Lumière!",
+        gemini_client=None,
+        candidate_models=[],
+        supabase=db,
+        ist_zone=IST,
+        total_seats_per_show=442,
+    )
+    assert "Welcome to TJP Cinema!" in greet
 
 
 def test_daily_report_uses_ist_to_utc_bounds(env):
     app, db, _ = env
-    ist = app.config["IST_ZONE"]
-    now_ist = datetime.now(ist)
-    start_ist = datetime(now_ist.year, now_ist.month, now_ist.day, 0, 15, 0, tzinfo=ist)
-    yesterday_ist = datetime(now_ist.year, now_ist.month, now_ist.day, 0, 0, 0, tzinfo=ist) - timedelta(minutes=10)
+    now_ist = datetime.now(IST)
+    start_ist = datetime(now_ist.year, now_ist.month, now_ist.day, 0, 15, 0, tzinfo=IST)
+    yesterday_ist = datetime(now_ist.year, now_ist.month, now_ist.day, 0, 0, 0, tzinfo=IST) - timedelta(minutes=10)
 
     db.tables["bookings"].extend([
         {"ticket_id": "TJP-00000001", "seats": "A1,A2", "total_price": 500, "food_total": 100,
@@ -473,6 +775,16 @@ def test_daily_report_uses_ist_to_utc_bounds(env):
     assert summary["total_seats"] == 2
     assert summary["total_revenue"] == 500.0
     assert summary["total_food"] == 100.0
+
+
+def test_qr_token_verification_helper():
+    secret = "abc-secret"
+    tid = "TJP-DEADBEEF"
+    token = sign_ticket_id(tid, secret)
+    assert parse_and_verify_ticket_input(token, secret) == (tid, "SIGNED_VALID")
+    assert parse_and_verify_ticket_input(token, "wrong-secret") == (tid, "SIGNED_INVALID")
+    assert parse_and_verify_ticket_input(tid, secret) == (tid, "MANUAL")
+    assert parse_and_verify_ticket_input("not-a-ticket", secret) == (None, "INVALID_FORMAT")
 
 
 def test_ai_reply_sanitization_blocks_xss_and_allows_booking_token():

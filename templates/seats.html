@@ -195,7 +195,7 @@
     <div style="text-align: center; margin-bottom: 12px;">
         <h2 style="color: var(--primary); font-size: 1.55rem; margin-bottom: 3px;">{{ show.movie }}</h2>
         <p style="color: var(--text-muted); font-size: 0.85rem;">
-            {{ show.screen }} &bull; 🕒 {{ show.time }} &bull; <strong>Rs. {{ show.price }}</strong>
+            {{ show.screen }} &bull; {{ show_date }} &bull; 🕒 {{ show.time }} &bull; <strong>Rs. {{ show.price }}</strong>
         </p>
     </div>
 
@@ -349,6 +349,7 @@
     const maxSeats = 10;
     const seatPrice = {{ show.price }};
     const showId = {{ show_id }};
+    const showDate = {{ show_date|tojson }};
 
     let scale = window.innerWidth < 768 ? 0.60 : 0.88;
     updateZoomDisplay();
@@ -367,14 +368,14 @@
         scale = window.innerWidth < 768 ? 0.60 : 0.88;
         updateZoomDisplay();
         viewport.scrollTo({
-            left: (stage.offsetWidth * scale - viewport.clientWidth) / 2,
+            left: Math.max(0, (stage.offsetWidth - viewport.clientWidth) / 2),
             behavior: 'smooth'
         });
     }
 
     window.addEventListener('load', () => {
         setTimeout(() => {
-            viewport.scrollLeft = (stage.offsetWidth * scale - viewport.clientWidth) / 2;
+            viewport.scrollLeft = Math.max(0, (stage.offsetWidth - viewport.clientWidth) / 2);
         }, 60);
         updateSelectionSummary();
     });
@@ -433,6 +434,7 @@
                 },
                 body: JSON.stringify({
                     show_id: showId,
+                    show_date: showDate,
                     seats: selected
                 })
             });

@@ -174,11 +174,11 @@ Procfile                    # Production Gunicorn launch command
 ### 1️⃣ Clone & Install Dependencies
 <pre><code>git clone https&#58;//github.com/MEETH007/TJP--MULTIPLEX.git
 cd TJP--MULTIPLEX
-pip install -r requirements.txt</code></pre>
+pip install -r requirements.txt -r requirements-dev.txt</code></pre>
 
 ### 2️⃣ Configure Environment & Database
-1. Copy `.env.example` to `.env` and fill in your credentials (`FLASK_ENV=development` enables cookies on `http://localhost`).
-2. Run `supabase_schema.sql` in the **Supabase SQL Editor** (if setting up a fresh project).
+1. Copy `.env.example` to `.env` and fill in your credentials (`FLASK_ENV=development` enables cookies on `http://localhost`; use your **service_role** key strictly on the server).
+2. Run `supabase_schema.sql` in the **Supabase SQL Editor** — this enables **Row Level Security (RLS)** on all tables, restricts RPCs to `service_role`, enforces single-show holds, and installs `confirm_booking_atomic`.
 
 ### 3️⃣ Run Locally or in Production
 <pre><code># Local development server (http://localhost:5000)
@@ -187,8 +187,8 @@ python app.py
 # Production multi-threaded server (matches Procfile)
 gunicorn -w 2 --threads 4 --timeout 90 app:app
 
-# Run automated verification suite
-python -m pytest</code></pre>
+# Run automated verification suite (also runs in GitHub Actions CI)
+python -m pytest -v</code></pre>
 
 <div align="center">
 

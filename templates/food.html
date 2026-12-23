@@ -4,13 +4,19 @@
 {% block content %}
 <div class="card" style="max-width: 650px; margin: auto;">
     <h2 style="text-align:center; color: var(--primary); margin-bottom: 6px;">Cinema Concessions &amp; Guest Details</h2>
-    <p style="text-align:center; color: var(--text-muted); margin-bottom: 22px; font-size: 0.9rem;">
+    <p style="text-align:center; color: var(--text-muted); margin-bottom: 14px; font-size: 0.9rem;">
         Screening: <strong>{{ active_hold.movie }}</strong> &bull; {{ active_hold.show_date }} ({{ active_hold.show_time }})<br>
         Locked Seats: <strong style="color: var(--primary);">{{ active_hold.seats|join(', ') }}</strong>
     </p>
+    <p style="text-align:center; margin-bottom: 20px;">
+        <span style="display:inline-block;padding:4px 12px;border-radius:999px;font-size:0.78rem;font-weight:700;background:rgba(245,158,11,0.12);color:var(--primary);border:1px solid rgba(245,158,11,0.3);">
+            Demo Booking — No Real Payment Is Charged
+        </span>
+    </p>
 
-    <form method="POST" action="{{ url_for('customer.confirm_booking') }}">
+    <form id="confirm-booking-form" method="POST" action="{{ url_for('customer.confirm_booking') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="checkout_token" value="{{ checkout_token }}">
 
         <h3 style="font-size: 1.05rem; color: #fff; margin-bottom: 12px; border-bottom: 1px solid var(--card-border); padding-bottom: 8px;">
             1. Add Concessions (Optional)
@@ -52,13 +58,13 @@
             <p style="font-size: 0.95rem; color: var(--text-muted);">
                 Tickets: <strong>Rs. {{ "%.2f"|format(active_hold.ticket_total) }}</strong> &bull;
                 Concessions: <strong style="color: var(--primary);">Rs. <span id="food-sum">0</span></strong> &bull;
-                Grand Total: <strong style="color: var(--success);">Rs. <span id="grand-sum">{{ "%.2f"|format(active_hold.ticket_total) }}</span></strong>
+                Demo Total: <strong style="color: var(--success);">Rs. <span id="grand-sum">{{ "%.2f"|format(active_hold.ticket_total) }}</span></strong>
             </p>
         </div>
 
         <div style="text-align:center; margin-top: 22px;">
-            <button type="submit" class="btn" style="padding: 13px 30px; font-size: 1rem; width: 100%;">
-                Confirm &amp; Generate Ticket Pass →
+            <button type="submit" id="confirm-btn" class="btn" style="padding: 13px 30px; font-size: 1rem; width: 100%;">
+                Confirm Demo Booking &amp; Generate Pass →
             </button>
         </div>
     </form>
@@ -84,5 +90,19 @@
     }
 
     foodInputs.forEach((input) => input.addEventListener("input", updateTotals));
+
+    // Prevent accidental double-click submissions
+    const form = document.getElementById("confirm-booking-form");
+    const confirmBtn = document.getElementById("confirm-btn");
+    let submitted = false;
+    form.addEventListener("submit", (e) => {
+        if (submitted) {
+            e.preventDefault();
+            return false;
+        }
+        submitted = true;
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = "Confirming your demo pass...";
+    });
 </script>
 {% endblock %}

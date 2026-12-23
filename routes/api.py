@@ -1,13 +1,24 @@
-"""JSON API endpoints for seat locking, AI concierge, and health checks."""
+"""JSON API endpoints with rate limiting, past-show checks, and single-show holds."""
 
+import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from flask import Blueprint, current_app, jsonify, request, session
 
-from data import VALID_SEATS, get_all_shows, normalize_seat_list
+from data import (
+    VALID_SEATS,
+    get_all_shows,
+    is_show_started,
+    load_movies_catalog,
+    normalize_seat_list,
+    resolve_show_date,
+)
+from extensions import limiter
 from routes.customer import get_session_id
 from services.ai_service import build_concierge_reply
 from services.supabase_service import lock_seats_atomic
 
+logger = logging.getLogger(__name__)
 api_bp = Blueprint("api", __name__)
 
 
@@ -17,13 +28,19 @@ def healthz():
 
 
 @api_bp.route("/api/lock-seats", methods=["POST"])
+@limiter.limit(lambda: current_app.config["RATELIMIT_LOCK_SEATS"])
 def api_lock_seats():
     data = request.get_json(silent=True) or {}
     show_id = data.get("show_id")
     raw_seats = data.get("seats", [])
     max_seats = current_app.config["MAX_SEATS_PER_BOOKING"]
     hold_minutes = current_app.config["HOLD_MINUTES"]
-    show_date = datetime.now(current_app.config["IST_ZONE"]).strftime("%Y-%m-%d")
+    ist_zone = current_app.config["IST_ZONE"]
+    prebook_days = current_app.config["PREBOOK_DAYS"]
+
+    show_date = resolve_show_date(data.get("show_date"), ist_zone, prebook_days=prebook_days)
+    if show_date is None:
+        return jsonify({"success": False, "message": "Invalid booking date selected."}), 400
 
     if not isinstance(raw_seats, list):
         return jsonify({"success": False, "message": "Invalid seat selection format."}), 400
@@ -42,7 +59,9 @@ def api_lock_seats():
         if s not in VALID_SEATS or "," in s:
             return jsonify({"success": False, "message": f"Invalid seat code: {s}"}), 400
 
-    shows = get_all_shows()
+    supabase = current_app.extensions["supabase"]
+    movies = load_movies_catalog(supabase)
+    shows = get_all_shows(movies)
     if (
         show_id is None
         or isinstance(show_id, bool)
@@ -53,9 +72,16 @@ def api_lock_seats():
         return jsonify({"success": False, "message": "Invalid show ID."}), 400
 
     show = shows[show_id]
-    user_sid = get_session_id()
-    supabase = current_app.extensions["supabase"]
+    if is_show_started(show_date, show["time"], ist_zone):
+        return (
+            jsonify({
+                "success": False,
+                "message": f"The {show['time']} screening on {show_date} has already started.",
+            }),
+            400,
+        )
 
+    user_sid = get_session_id()
     try:
         ok, conflict_seats = lock_seats_atomic(
             supabase,
@@ -91,20 +117,23 @@ def api_lock_seats():
             "price_per_seat": price_per_seat,
             "ticket_total": round(price_per_seat * len(seats), 2),
             "expires_at": expires_iso,
+            "checkout_token": uuid.uuid4().hex,
         }
 
         return jsonify({
             "success": True,
+            "show_date": show_date,
             "seats": seats,
             "expires_at": expires_iso,
             "minutes": hold_minutes,
         })
     except Exception as e:
-        print("Atomic lock RPC error:", repr(e))
+        logger.error("Atomic lock RPC error: %r", e)
         return jsonify({"success": False, "message": "Could not lock seats securely."}), 500
 
 
 @api_bp.route("/api/ai-concierge", methods=["POST"])
+@limiter.limit(lambda: current_app.config["RATELIMIT_AI"])
 def ai_concierge():
     try:
         data = request.get_json(silent=True) or {}
@@ -119,17 +148,20 @@ def ai_concierge():
                 "reply": "Please keep your query under 300 characters so I can assist you promptly."
             })
 
+        supabase = current_app.extensions.get("supabase")
+        movies = load_movies_catalog(supabase)
         reply = build_concierge_reply(
             user_query=user_query,
             gemini_client=current_app.extensions.get("gemini_client"),
             candidate_models=current_app.extensions.get("gemini_models", []),
-            supabase=current_app.extensions.get("supabase"),
+            supabase=supabase,
             ist_zone=current_app.config["IST_ZONE"],
             total_seats_per_show=current_app.config["TOTAL_SEATS_PER_SHOW"],
+            movies=movies,
         )
         return jsonify({"reply": reply})
     except Exception as route_err:
-        print("CRITICAL /api/ai-concierge ERROR:", repr(route_err))
+        logger.error("CRITICAL /api/ai-concierge ERROR: %r", route_err)
         return jsonify({
             "reply": "Lumière is temporarily unavailable. Please select your showtime directly."
         }), 200
