@@ -3,7 +3,7 @@
 import logging
 from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
 
-from data import evaluate_ticket_window
+from data import can_cancel_booking, evaluate_ticket_window, is_booking_cancelled
 from extensions import limiter
 from services.email_service import send_daily_revenue_report
 from services.security import (
@@ -52,6 +52,11 @@ def scan_ticket():
                 ticket_data = get_booking_by_ticket_id(supabase, parsed_id)
                 if not ticket_data:
                     scan_status = ("NOT_FOUND", f"No ticket found with ID: {parsed_id}")
+                elif is_booking_cancelled(ticket_data):
+                    scan_status = (
+                        "CANCELLED",
+                        f"This booking was cancelled on {ticket_data.get('cancelled_at') or 'record'}. Do not admit.",
+                    )
                 elif ticket_data.get("checked_in_at"):
                     scan_status = (
                         "ALREADY_USED",
@@ -73,10 +78,16 @@ def scan_ticket():
                         if checked_in_at is None:
                             refreshed = get_booking_by_ticket_id(supabase, parsed_id) or ticket_data
                             ticket_data = refreshed
-                            scan_status = (
-                                "ALREADY_USED",
-                                f"Already checked in at {refreshed.get('checked_in_at') or 'just now'} by another scanner. Do not admit again.",
-                            )
+                            if is_booking_cancelled(refreshed):
+                                scan_status = (
+                                    "CANCELLED",
+                                    "This booking was just cancelled. Do not admit.",
+                                )
+                            else:
+                                scan_status = (
+                                    "ALREADY_USED",
+                                    f"Already checked in at {refreshed.get('checked_in_at') or 'just now'} by another scanner. Do not admit again.",
+                                )
                         else:
                             ticket_data["checked_in_at"] = checked_in_at
                             suffix = " (QR Signature Verified)" if verify_mode == "SIGNED_VALID" else " (Manual ID Lookup)"
@@ -105,6 +116,7 @@ def view_bookings():
     all_bookings = []
     stats = {
         "total_bookings": 0,
+        "cancelled_bookings": 0,
         "total_seats": 0,
         "total_revenue": 0.0,
         "checked_in": 0,
@@ -154,12 +166,12 @@ def view_bookings():
                     )
                     if summary["email_sent"]:
                         flash(
-                            f"Daily briefing emailed ({summary['date']}: {summary['total_tickets']} bookings, "
+                            f"Daily briefing emailed ({summary['date']}: {summary['total_tickets']} active bookings, "
                             f"Rs. {summary['total_revenue']:,.2f})."
                         )
                     else:
                         flash(
-                            f"Report calculated ({summary['date']}: {summary['total_tickets']} bookings, "
+                            f"Report calculated ({summary['date']}: {summary['total_tickets']} active bookings, "
                             f"Rs. {summary['total_revenue']:,.2f}), but email dispatch is not configured or failed."
                         )
                 except Exception as e:
@@ -170,14 +182,22 @@ def view_bookings():
 
     if is_authenticated:
         try:
-            all_bookings = get_all_bookings(current_app.extensions["supabase"])
+            raw_bookings = get_all_bookings(current_app.extensions["supabase"])
         except Exception as e:
             logger.error("Supabase fetch error: %r", e)
-            all_bookings = []
+            raw_bookings = []
             flash("Failed to load live bookings from Supabase.")
 
-        stats["total_bookings"] = len(all_bookings)
-        for b in all_bookings:
+        ist_zone = current_app.config["IST_ZONE"]
+        cutoff = current_app.config["CANCEL_CUTOFF_MINUTES"]
+        for b in raw_bookings:
+            cancelled = is_booking_cancelled(b)
+            can_cancel, _ = can_cancel_booking(b, ist_zone, cutoff_minutes=cutoff, is_admin=True)
+            all_bookings.append({**b, "is_cancelled": cancelled, "can_cancel": can_cancel})
+            if cancelled:
+                stats["cancelled_bookings"] += 1
+                continue
+            stats["total_bookings"] += 1
             raw_seats = b.get("seats") or ""
             stats["total_seats"] += len([s for s in str(raw_seats).split(",") if s.strip()])
             try:

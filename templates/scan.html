@@ -50,6 +50,12 @@
                         ⛔ Already Checked In — Do Not Admit
                     </div>
                     <p style="color: #fde68a; font-size: 0.88rem;">{{ status_msg }}</p>
+            {% elif status_code == 'CANCELLED' %}
+                <div style="margin-top: 24px; padding: 20px; background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.55); border-radius: 16px;">
+                    <div style="color: #ef4444; font-weight: 800; font-size: 0.86rem; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 6px;">
+                        ✖ Booking Cancelled — Do Not Admit
+                    </div>
+                    <p style="color: #fecaca; font-size: 0.88rem;">{{ status_msg }}</p>
             {% elif status_code == 'EXPIRED' %}
                 <div style="margin-top: 24px; padding: 20px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.5); border-radius: 16px;">
                     <div style="color: #ef4444; font-weight: 800; font-size: 0.86rem; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 6px;">

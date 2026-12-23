@@ -154,8 +154,12 @@ class _FakeQuery:
                 elif self.table_name == "seat_locks":
                     self.db._lock_id += 1
                     record.setdefault("id", self.db._lock_id)
+                elif self.table_name == "users":
+                    self.db._user_id += 1
+                    record.setdefault("id", f"00000000-0000-0000-0000-{self.db._user_id:012d}")
+                    record.setdefault("created_at", datetime.now(timezone.utc).isoformat())
                 rows.append(record)
-            return _FakeResult(items)
+            return _FakeResult([dict(r) for r in rows[-len(items):]])
 
         if self.action == "update":
             updated = []
@@ -270,6 +274,9 @@ class _FakeRpc:
                 "food_total": self.params["p_food_total"],
                 "total_price": self.params["p_total_price"],
                 "created_at": now.isoformat(),
+                "user_id": self.params.get("p_user_id"),
+                "cancelled_at": None,
+                "status": "confirmed",
             })
             for s in seats:
                 self.db._seat_id += 1
@@ -290,17 +297,37 @@ class _FakeRpc:
             ]
             return _FakeResult({"status": "ok", "ticket_id": self.params["p_ticket_id"]})
 
+        if self.name == "cancel_booking_atomic":
+            ticket_id = self.params["p_ticket_id"]
+            user_id = self.params.get("p_user_id")
+            booking = next((b for b in self.db.tables["bookings"] if b["ticket_id"] == ticket_id), None)
+            if not booking:
+                return _FakeResult({"status": "not_found"})
+            if user_id is not None and booking.get("user_id") != user_id:
+                return _FakeResult({"status": "forbidden"})
+            if booking.get("cancelled_at") or booking.get("status") == "cancelled":
+                return _FakeResult({"status": "already_cancelled"})
+            if booking.get("checked_in_at"):
+                return _FakeResult({"status": "already_checked_in"})
+            booking["cancelled_at"] = now.isoformat()
+            booking["status"] = "cancelled"
+            self.db.tables["booking_seats"] = [
+                s for s in self.db.tables["booking_seats"] if s["ticket_id"] != ticket_id
+            ]
+            return _FakeResult({"status": "ok", "ticket_id": ticket_id, "cancelled_at": booking["cancelled_at"]})
+
         raise RuntimeError(f"Unknown RPC {self.name}")
 
 
 class FakeSupabase:
     def __init__(self):
-        self.tables = {"bookings": [], "booking_seats": [], "seat_locks": []}
+        self.tables = {"bookings": [], "booking_seats": [], "seat_locks": [], "users": []}
         self.fail_booking_seats_insert = False
         self.has_confirm_rpc = True
         self.rpc_releases_all_shows = True
         self._seat_id = 0
         self._lock_id = 0
+        self._user_id = 0
 
     def table(self, name):
         return _FakeQuery(self, name)
@@ -390,10 +417,11 @@ def test_supabase_schema_enables_rls_and_locks_down_rpcs():
     root = os.path.dirname(os.path.dirname(__file__))
     with open(os.path.join(root, "supabase_schema.sql"), encoding="utf-8") as f:
         sql = f.read().lower()
-    for table in ("movies", "showtimes", "bookings", "booking_seats", "seat_locks"):
+    for table in ("movies", "showtimes", "users", "bookings", "booking_seats", "seat_locks"):
         assert f"alter table public.{table} enable row level security;" in sql
         assert f"revoke all on table public.{table} from anon, authenticated;" in sql
     assert "confirm_booking_atomic" in sql
+    assert "cancel_booking_atomic" in sql
     assert "from public, anon, authenticated;" in sql
     assert "to service_role;" in sql
 
@@ -795,3 +823,183 @@ def test_ai_reply_sanitization_blocks_xss_and_allows_booking_token():
     assert "<img" not in out
     assert '<a href="/select-seats?movie_id=0&amp;time=07%3A30%20PM" class="concierge-link">Book 07:30 PM &rarr;</a>' in out
     assert "<br>" in out
+
+
+def test_user_account_register_login_book_and_cancel_releases_seats(env):
+    app, db, client = env
+    other = app.test_client()
+    tomorrow = _tomorrow_iso()
+
+    # Unauthenticated /my-bookings redirects to login
+    assert client.get("/my-bookings", follow_redirects=False).status_code == 302
+
+    csrf = _extract_csrf(client.get("/register").data)
+    # Weak password rejected
+    weak = client.post(
+        "/register",
+        data={"csrf_token": csrf, "name": "Alice", "email": "alice@example.com", "password": "short", "confirm_password": "short"},
+    )
+    assert weak.status_code == 400
+
+    # Valid registration succeeds and logs user in
+    reg = client.post(
+        "/register",
+        data={"csrf_token": csrf, "name": "Alice", "email": "ALICE@example.com", "password": "Password123!", "confirm_password": "Password123!"},
+        follow_redirects=True,
+    )
+    assert reg.status_code == 200
+    assert b"My Bookings" in reg.data
+    assert len(db.tables["users"]) == 1
+    assert db.tables["users"][0]["email"] == "alice@example.com"
+    assert db.tables["users"][0]["password_hash"] != "Password123!"
+
+    # Rotate CSRF after auth
+    csrf = _extract_csrf(client.get("/").data)
+
+    # Book seats linked to Alice's account
+    assert client.post(
+        "/api/lock-seats",
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["I8", "I9"]},
+        headers={"X-CSRF-Token": csrf},
+    ).status_code == 200
+    food = client.post("/food-and-snacks", data={"csrf_token": csrf, "show_id": "0"})
+    assert b'value="Alice"' in food.data
+    assert b'value="alice@example.com"' in food.data
+
+    checkout_token = _extract_checkout_token(food.data)
+    confirm = client.post(
+        "/confirm-booking",
+        data={"csrf_token": csrf, "checkout_token": checkout_token, "name": "Alice", "email": "alice@example.com"},
+        follow_redirects=True,
+    )
+    assert confirm.status_code == 200
+    booking = db.tables["bookings"][0]
+    assert booking["user_id"] == db.tables["users"][0]["id"]
+    assert len(db.tables["booking_seats"]) == 2
+
+    # Another user registers and CANNOT view or cancel Alice's booking
+    csrf_other = _extract_csrf(other.get("/register").data)
+    other.post(
+        "/register",
+        data={"csrf_token": csrf_other, "name": "Bob", "email": "bob@example.com", "password": "Password123!", "confirm_password": "Password123!"},
+        follow_redirects=True,
+    )
+    csrf_other = _extract_csrf(other.get("/my-bookings").data)
+    assert other.get(f"/ticket/{booking['ticket_id']}").status_code == 403
+    assert other.post(f"/bookings/{booking['ticket_id']}/cancel", data={"csrf_token": csrf_other}).status_code == 403
+
+    # Bob cannot lock Alice's booked seats yet
+    assert other.post(
+        "/api/lock-seats",
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["I8"]},
+        headers={"X-CSRF-Token": csrf_other},
+    ).status_code == 409
+
+    # Alice cancels her booking -> seats are immediately released!
+    cancel = client.post(
+        f"/bookings/{booking['ticket_id']}/cancel",
+        data={"csrf_token": csrf, "next": "/my-bookings"},
+        follow_redirects=True,
+    )
+    assert cancel.status_code == 200
+    assert b"has been cancelled" in cancel.data
+    assert db.tables["bookings"][0]["status"] == "cancelled"
+    assert db.tables["booking_seats"] == []
+
+    # Cancelled receipt hides QR code
+    receipt = client.get(f"/ticket/{booking['ticket_id']}")
+    assert receipt.status_code == 200
+    assert b"QR Pass Revoked" in receipt.data
+    assert b"quickchart.io/qr" not in receipt.data
+
+    # Bob CAN now lock the released seat I8!
+    assert other.post(
+        "/api/lock-seats",
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["I8"]},
+        headers={"X-CSRF-Token": csrf_other},
+    ).status_code == 200
+
+    # Logout and login again works cleanly
+    client.post("/logout", data={"csrf_token": csrf}, follow_redirects=True)
+    csrf_login = _extract_csrf(client.get("/login").data)
+    bad_login = client.post(
+        "/login",
+        data={"csrf_token": csrf_login, "email": "alice@example.com", "password": "wrong-password"},
+    )
+    assert bad_login.status_code == 401
+    good_login = client.post(
+        "/login",
+        data={"csrf_token": csrf_login, "email": "alice@example.com", "password": "Password123!"},
+        follow_redirects=True,
+    )
+    assert good_login.status_code == 200
+    assert b"My Bookings" in good_login.data
+
+
+def test_cancellation_cutoff_gate_rejection_and_report_excludes_cancelled(env):
+    app, db, client = env
+    from data import can_cancel_booking
+
+    now_ist = datetime(2026, 12, 23, 15, 30, tzinfo=IST)
+    soon_booking = {
+        "ticket_id": "TJP-SOON0001", "show_date": "2026-12-23", "show_time": "04:00 PM",
+        "status": "confirmed", "cancelled_at": None, "checked_in_at": None,
+    }
+    ok, reason = can_cancel_booking(soon_booking, IST, cutoff_minutes=60, now_ist=now_ist)
+    assert ok is False
+    assert "60 minutes" in reason
+
+    # Admin can override cutoff for un-checked-in booking
+    assert can_cancel_booking(soon_booking, IST, cutoff_minutes=60, is_admin=True, now_ist=now_ist)[0] is True
+
+    # Checked-in booking cannot be cancelled even by admin
+    checked_booking = {**soon_booking, "checked_in_at": datetime.now(timezone.utc).isoformat()}
+    assert can_cancel_booking(checked_booking, IST, is_admin=True, now_ist=now_ist)[0] is False
+
+    # Gate rejects cancelled ticket & daily revenue report excludes it
+    today_utc = datetime.now(timezone.utc).isoformat()
+    today_iso = datetime.now(IST).date().isoformat()
+    db.tables["bookings"].extend([
+        {
+            "ticket_id": "TJP-CA000001", "name": "Cancel Guest", "email": "c@example.com",
+            "movie_id": 0, "movie": "Odyssey (IMAX)", "show_date": today_iso,
+            "show_time": "11:45 PM", "seats": "A1", "total_price": 650.0,
+            "food_total": 0.0, "created_at": today_utc,
+            "cancelled_at": today_utc, "status": "cancelled",
+        },
+        {
+            "ticket_id": "TJP-AC000001", "name": "Active Guest", "email": "a@example.com",
+            "movie_id": 0, "movie": "Odyssey (IMAX)", "show_date": today_iso,
+            "show_time": "11:45 PM", "seats": "A2", "total_price": 500.0,
+            "food_total": 100.0, "created_at": today_utc,
+            "cancelled_at": None, "status": "confirmed",
+        },
+    ])
+
+    summary = send_daily_revenue_report(app.config, db)
+    assert summary["total_tickets"] == 1
+    assert summary["cancelled_tickets"] == 1
+    assert summary["total_revenue"] == 500.0
+    assert summary["total_food"] == 100.0
+
+    # Gate scanner blocks cancelled ticket
+    csrf = _extract_csrf(client.get("/bookings").data)
+    client.post(
+        "/bookings",
+        data={"csrf_token": csrf, "action": "authenticate", "admin_pass": "ledger-pass"},
+        follow_redirects=True,
+    )
+    scan = client.post("/scan", data={"csrf_token": csrf, "ticket_id": "TJP-CA000001"})
+    assert b"Booking Cancelled" in scan.data
+    assert b"Pass Verified" not in scan.data
+    assert mark_ticket_checked_in(db, "TJP-CA000001") is None
+
+    # Admin can cancel active booking from ledger
+    admin_cancel = client.post(
+        "/bookings/TJP-AC000001/cancel",
+        data={"csrf_token": csrf, "next": "/bookings"},
+        follow_redirects=True,
+    )
+    assert admin_cancel.status_code == 200
+    assert b"has been cancelled" in admin_cancel.data
+    assert next(b for b in db.tables["bookings"] if b["ticket_id"] == "TJP-AC000001")["status"] == "cancelled"

@@ -8,6 +8,7 @@ from config import Config
 from extensions import limiter
 from routes.admin import admin_bp
 from routes.api import api_bp
+from routes.auth import auth_bp
 from routes.customer import customer_bp
 from services.ai_service import init_gemini_client
 from services.security import csrf_protect_before_request, get_csrf_token
@@ -65,6 +66,7 @@ def create_app(test_config=None, supabase_client=None, gemini_client=None):
 
     # Register blueprints
     app.register_blueprint(customer_bp)
+    app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(api_bp)
 

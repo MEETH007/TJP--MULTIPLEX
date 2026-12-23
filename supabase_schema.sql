@@ -1,5 +1,5 @@
 -- TJP Multiplex OS — Supabase Postgres Schema, RLS, & Atomic RPCs
--- Run this in Supabase SQL Editor to set up or harden your database.
+-- Safe & idempotent: run this in Supabase SQL Editor on a fresh or existing project.
 
 -- 1. Optional movie & showtime catalog tables (app falls back to data.py if empty)
 create table if not exists public.movies (
@@ -22,7 +22,19 @@ create table if not exists public.showtimes (
     constraint uq_showtimes_movie_time unique (movie_id, show_time)
 );
 
--- 2. Confirmed bookings ledger
+-- 2. Customer accounts table
+create table if not exists public.users (
+    id uuid primary key default gen_random_uuid(),
+    name text not null,
+    email text unique not null,
+    password_hash text not null,
+    created_at timestamptz not null default now()
+);
+
+create index if not exists idx_users_email
+    on public.users (email);
+
+-- 3. Confirmed bookings ledger
 create table if not exists public.bookings (
     ticket_id text primary key,
     name text not null,
@@ -36,13 +48,39 @@ create table if not exists public.bookings (
     food_total numeric(10, 2) not null default 0,
     total_price numeric(10, 2) not null default 0,
     created_at timestamptz not null default now(),
-    checked_in_at timestamptz
+    checked_in_at timestamptz,
+    user_id uuid references public.users (id) on delete set null,
+    cancelled_at timestamptz,
+    status text not null default 'confirmed'
 );
+
+-- Additive columns for existing databases created before accounts/cancellations
+alter table public.bookings
+    add column if not exists user_id uuid references public.users (id) on delete set null;
+alter table public.bookings
+    add column if not exists cancelled_at timestamptz;
+alter table public.bookings
+    add column if not exists status text not null default 'confirmed';
+
+do $$
+begin
+    if not exists (
+        select 1 from pg_constraint
+        where conname = 'chk_bookings_status'
+          and conrelid = 'public.bookings'::regclass
+    ) then
+        alter table public.bookings
+            add constraint chk_bookings_status check (status in ('confirmed', 'cancelled'));
+    end if;
+end $$;
 
 create index if not exists idx_bookings_created_at
     on public.bookings (created_at desc);
 
--- 3. Permanent per-seat bookings (unique constraint prevents double bookings)
+create index if not exists idx_bookings_user_id
+    on public.bookings (user_id, created_at desc);
+
+-- 4. Permanent per-seat bookings (unique constraint prevents double bookings)
 create table if not exists public.booking_seats (
     id bigserial primary key,
     ticket_id text not null references public.bookings (ticket_id) on delete cascade,
@@ -57,7 +95,7 @@ create table if not exists public.booking_seats (
 create index if not exists idx_booking_seats_lookup
     on public.booking_seats (movie_id, show_date, show_time);
 
--- 4. Temporary time-bound seat locks
+-- 5. Temporary time-bound seat locks
 create table if not exists public.seat_locks (
     id bigserial primary key,
     movie_id integer not null,
@@ -71,6 +109,23 @@ create table if not exists public.seat_locks (
     constraint uq_seat_locks_show_seat unique (movie_id, show_date, show_time, seat_code)
 );
 
+-- Compatibility patches for older seat_locks schemas
+alter table public.seat_locks
+    add column if not exists movie_title text;
+
+do $$
+begin
+    if exists (
+        select 1 from information_schema.columns
+        where table_schema = 'public'
+          and table_name = 'seat_locks'
+          and column_name = 'movie'
+          and is_nullable = 'NO'
+    ) then
+        alter table public.seat_locks alter column movie drop not null;
+    end if;
+end $$;
+
 create index if not exists idx_seat_locks_expiry
     on public.seat_locks (movie_id, show_date, show_time, expires_at);
 
@@ -78,27 +133,39 @@ create index if not exists idx_seat_locks_session
     on public.seat_locks (session_id);
 
 -- ---------------------------------------------------------------------------
--- 5. Row Level Security (CRITICAL)
+-- 6. Row Level Security (CRITICAL)
 -- Deny all direct access from anon/authenticated client keys.
--- The Flask backend connects with the server-only SUPABASE service_role key,
--- which bypasses RLS safely.
+-- The Flask backend connects with the server-only SUPABASE service_role key.
 -- ---------------------------------------------------------------------------
 alter table public.movies enable row level security;
 alter table public.showtimes enable row level security;
+alter table public.users enable row level security;
 alter table public.bookings enable row level security;
 alter table public.booking_seats enable row level security;
 alter table public.seat_locks enable row level security;
 
 revoke all on table public.movies from anon, authenticated;
 revoke all on table public.showtimes from anon, authenticated;
+revoke all on table public.users from anon, authenticated;
 revoke all on table public.bookings from anon, authenticated;
 revoke all on table public.booking_seats from anon, authenticated;
 revoke all on table public.seat_locks from anon, authenticated;
 
+-- Also lock down legacy public.seats table if present
+do $$
+begin
+    if exists (
+        select 1 from information_schema.tables
+        where table_schema = 'public' and table_name = 'seats'
+    ) then
+        execute 'alter table public.seats enable row level security';
+        execute 'revoke all on table public.seats from anon, authenticated';
+    end if;
+end $$;
+
 -- ---------------------------------------------------------------------------
--- 6. Atomic seat-locking RPC called by POST /api/lock-seats
---    Releases any previous locks held by this session across ALL shows so one
---    visitor cannot hold seats in multiple shows simultaneously.
+-- 7. Atomic seat-locking RPC called by POST /api/lock-seats
+--    Releases any previous locks held by this session across ALL shows.
 -- ---------------------------------------------------------------------------
 create or replace function public.lock_seats_atomic(
     p_movie_id integer,
@@ -119,19 +186,16 @@ declare
     v_expires_at timestamptz := now() + make_interval(mins => p_ttl_minutes);
     v_seat text;
 begin
-    -- Serialize concurrent lock attempts for the same show
     perform pg_advisory_xact_lock(
         hashtext(p_movie_id::text || '|' || p_show_date::text || '|' || p_show_time)
     );
 
-    -- Remove expired locks for this show
     delete from public.seat_locks
     where movie_id = p_movie_id
       and show_date = p_show_date
       and show_time = p_show_time
       and expires_at <= now();
 
-    -- Check permanently booked seats
     select array_agg(bs.seat_code order by bs.seat_code)
     into v_conflicts
     from public.booking_seats bs
@@ -144,7 +208,6 @@ begin
         return jsonb_build_object('status', 'conflict', 'seats', v_conflicts);
     end if;
 
-    -- Check active locks held by other sessions
     select array_agg(sl.seat_code order by sl.seat_code)
     into v_conflicts
     from public.seat_locks sl
@@ -159,7 +222,6 @@ begin
         return jsonb_build_object('status', 'conflict', 'seats', v_conflicts);
     end if;
 
-    -- Release ALL previous locks from this session (single active show per visitor)
     delete from public.seat_locks
     where session_id = p_session_id;
 
@@ -180,9 +242,12 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
--- 7. Atomic checkout RPC: verifies unexpired locks, inserts booking + seats,
---    and releases locks inside a single Postgres transaction.
+-- 8. Atomic checkout RPC (links optional p_user_id)
 -- ---------------------------------------------------------------------------
+drop function if exists public.confirm_booking_atomic(
+    text, text, text, integer, text, date, text, text, text[], numeric, numeric, numeric
+);
+
 create or replace function public.confirm_booking_atomic(
     p_ticket_id text,
     p_name text,
@@ -195,7 +260,8 @@ create or replace function public.confirm_booking_atomic(
     p_seats text[],
     p_ticket_total numeric,
     p_food_total numeric,
-    p_total_price numeric
+    p_total_price numeric,
+    p_user_id uuid default null
 )
 returns jsonb
 language plpgsql
@@ -226,10 +292,10 @@ begin
 
     insert into public.bookings (
         ticket_id, name, email, movie_id, movie, show_date, show_time,
-        seats, ticket_total, food_total, total_price, created_at
+        seats, ticket_total, food_total, total_price, created_at, user_id, status
     ) values (
         p_ticket_id, p_name, p_email, p_movie_id, p_movie, p_show_date, p_show_time,
-        array_to_string(p_seats, ','), p_ticket_total, p_food_total, p_total_price, now()
+        array_to_string(p_seats, ','), p_ticket_total, p_food_total, p_total_price, now(), p_user_id, 'confirmed'
     );
 
     foreach v_seat in array p_seats loop
@@ -253,13 +319,71 @@ exception
 end;
 $$;
 
+-- ---------------------------------------------------------------------------
+-- 9. Atomic cancellation RPC: marks booking cancelled & frees booking_seats
+--    Pass p_user_id = null only for authorized admin cancellations.
+-- ---------------------------------------------------------------------------
+create or replace function public.cancel_booking_atomic(
+    p_ticket_id text,
+    p_user_id uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_booking public.bookings%rowtype;
+begin
+    select * into v_booking
+    from public.bookings
+    where ticket_id = p_ticket_id
+    for update;
+
+    if not found then
+        return jsonb_build_object('status', 'not_found');
+    end if;
+
+    if p_user_id is not null and (v_booking.user_id is null or v_booking.user_id <> p_user_id) then
+        return jsonb_build_object('status', 'forbidden');
+    end if;
+
+    if v_booking.cancelled_at is not null or v_booking.status = 'cancelled' then
+        return jsonb_build_object('status', 'already_cancelled');
+    end if;
+
+    if v_booking.checked_in_at is not null then
+        return jsonb_build_object('status', 'already_checked_in');
+    end if;
+
+    update public.bookings
+    set cancelled_at = now(),
+        status = 'cancelled'
+    where ticket_id = p_ticket_id;
+
+    delete from public.booking_seats
+    where ticket_id = p_ticket_id;
+
+    return jsonb_build_object(
+        'status', 'ok',
+        'ticket_id', p_ticket_id,
+        'cancelled_at', now()
+    );
+end;
+$$;
+
 -- Restrict RPC execution strictly to the backend service_role
 revoke execute on function public.lock_seats_atomic(integer, text, date, text, text, text[], integer)
     from public, anon, authenticated;
 grant execute on function public.lock_seats_atomic(integer, text, date, text, text, text[], integer)
     to service_role;
 
-revoke execute on function public.confirm_booking_atomic(text, text, text, integer, text, date, text, text, text[], numeric, numeric, numeric)
+revoke execute on function public.confirm_booking_atomic(text, text, text, integer, text, date, text, text, text[], numeric, numeric, numeric, uuid)
     from public, anon, authenticated;
-grant execute on function public.confirm_booking_atomic(text, text, text, integer, text, date, text, text, text[], numeric, numeric, numeric)
+grant execute on function public.confirm_booking_atomic(text, text, text, integer, text, date, text, text, text[], numeric, numeric, numeric, uuid)
+    to service_role;
+
+revoke execute on function public.cancel_booking_atomic(text, uuid)
+    from public, anon, authenticated;
+grant execute on function public.cancel_booking_atomic(text, uuid)
     to service_role;
