@@ -139,6 +139,70 @@ def build_signed_receipt_url(base_url, ticket_id, secret_key):
     return f"{base_url.rstrip('/')}/ticket/{quote(ticket_id, safe='')}?sig={sig}"
 
 
+def send_cancellation_email(config, to_email, customer_name, booking_data):
+    api_key = config.get("BREVO_API_KEY", "")
+    sender_email = config.get("BREVO_SENDER_EMAIL", "")
+    if not api_key or not sender_email or not to_email or "@" not in to_email:
+        return False
+
+    raw_ticket_id = str(booking_data.get("ticket_id", "")).strip().upper()
+    movie_title = escape(booking_data.get("movie", "Cinema Screening"))
+    show_date = escape(booking_data.get("show_date", ""))
+    show_time = escape(booking_data.get("show_time", ""))
+    seats = escape(booking_data.get("seats", ""))
+    total_price = float(booking_data.get("total_price") or 0.0)
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Booking Cancelled</title></head>
+<body style="margin:0;padding:28px 12px;background-color:#07090e;font-family:sans-serif;color:#f8fafc;">
+  <table align="center" width="100%" style="max-width:520px;margin:auto;background:#0f1523;border-radius:18px;border:1px solid #1e293b;">
+    <tr><td style="padding:22px 26px;background:#1f1215;">
+      <h1 style="color:#ffffff;margin:0;">🎬 TJP CINEMA</h1>
+      <span style="color:#ef4444;font-weight:700;">BOOKING CANCELLED</span>
+    </td></tr>
+    <tr><td style="padding:22px 26px;color:#cbd5e1;">
+      <p>Hi {escape(customer_name or 'Guest')},</p>
+      <p>Your demo booking <strong style="color:#f59e0b;font-family:monospace;">{escape(raw_ticket_id)}</strong> has been cancelled and the seats have been released:</p>
+      <p><strong>{movie_title}</strong><br>{show_date} &bull; {show_time}<br>Seats: <strong>{seats}</strong><br>Demo Total: Rs. {total_price:,.2f} (no payment was charged)</p>
+    </td></tr>
+  </table>
+</body>
+</html>"""
+
+    payload = {
+        "sender": {"name": "TJP Cinema Box Office", "email": sender_email},
+        "to": [{"email": to_email, "name": customer_name or "Guest"}],
+        "subject": f"Booking Cancelled: {booking_data.get('movie', 'Screening')} [{raw_ticket_id}]",
+        "htmlContent": html,
+    }
+    headers = {"accept": "application/json", "api-key": api_key, "content-type": "application/json"}
+    try:
+        res = requests.post(BREVO_ENDPOINT, json=payload, headers=headers, timeout=15)
+        return res.status_code in {200, 201, 202}
+    except Exception as e:
+        logger.error("Brevo Cancellation Email Error: %r", e)
+        return False
+
+
+def send_cancellation_email_async(config, to_email, customer_name, booking_data):
+    if not config.get("BREVO_API_KEY") or not config.get("BREVO_SENDER_EMAIL") or not to_email or "@" not in to_email:
+        return None
+    cfg_copy = dict(config)
+    data_copy = dict(booking_data)
+    if not cfg_copy.get("ASYNC_EMAIL", True):
+        send_cancellation_email(cfg_copy, to_email, customer_name, data_copy)
+        return None
+    thread = threading.Thread(
+        target=send_cancellation_email,
+        args=(cfg_copy, to_email, customer_name, data_copy),
+        daemon=True,
+        name=f"cancel-email-{data_copy.get('ticket_id', 'pass')}",
+    )
+    thread.start()
+    return thread
+
+
 def send_daily_revenue_report(config, supabase):
     if not supabase:
         raise RuntimeError("Database connection not configured.")
@@ -146,12 +210,17 @@ def send_daily_revenue_report(config, supabase):
     ist_zone = config["IST_ZONE"]
     today_str, rows = get_bookings_for_ist_day(supabase, ist_zone)
 
-    total_tickets = len(rows)
+    total_tickets = 0
+    cancelled_tickets = 0
     total_seats = 0
     total_revenue = 0.0
     total_food = 0.0
 
     for r in rows:
+        if r.get("cancelled_at") or str(r.get("status", "")).lower() == "cancelled":
+            cancelled_tickets += 1
+            continue
+        total_tickets += 1
         raw_seats = r.get("seats") or ""
         seat_count = len([s for s in str(raw_seats).split(",") if s.strip()])
         total_seats += seat_count
@@ -175,6 +244,7 @@ def send_daily_revenue_report(config, supabase):
     summary = {
         "date": today_str,
         "total_tickets": total_tickets,
+        "cancelled_tickets": cancelled_tickets,
         "total_seats": total_seats,
         "total_revenue": total_revenue,
         "total_food": total_food,
@@ -187,8 +257,9 @@ def send_daily_revenue_report(config, supabase):
   <h2 style="color:#d97706;margin-top:0;">📊 TJP Cinema — Daily Demo Briefing ({today_str})</h2>
   <p style="color:#718096;font-size:0.9rem;">Dispatched on: <strong>{now_str} (IST)</strong></p>
   <hr style="border:none;border-top:1px solid #edf2f7;margin:18px 0;">
-  <p><strong>Today's Bookings:</strong> {total_tickets}</p>
-  <p><strong>Today's Seats Reserved:</strong> {total_seats}</p>
+  <p><strong>Active Bookings:</strong> {total_tickets}</p>
+  <p><strong>Cancelled Bookings:</strong> {cancelled_tickets}</p>
+  <p><strong>Seats Reserved:</strong> {total_seats}</p>
   <p><strong>Concessions Total:</strong> Rs. {total_food:,.2f}</p>
   <div style="background:#f0fdf4;border-left:4px solid #16a34a;padding:12px 16px;margin-top:15px;">
     <h3 style="margin:0;color:#16a34a;">Today's Gross Demo Total: Rs. {total_revenue:,.2f}</h3>

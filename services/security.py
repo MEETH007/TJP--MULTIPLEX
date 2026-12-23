@@ -106,3 +106,23 @@ def admin_required(view_fn):
             return redirect(url_for("admin.view_bookings"))
         return view_fn(*args, **kwargs)
     return wrapped
+
+
+def is_safe_next_url(target):
+    """Allow only local relative redirect paths to prevent open redirects."""
+    if not target:
+        return False
+    value = str(target).strip()
+    return value.startswith("/") and not value.startswith("//") and "\\" not in value
+
+
+def login_required(view_fn):
+    """Decorator requiring a signed-in customer account."""
+    @wraps(view_fn)
+    def wrapped(*args, **kwargs):
+        if not session.get("user_id"):
+            flash("Please sign in to access your bookings.")
+            next_path = request.full_path.rstrip("?")
+            return redirect(url_for("auth.login", next=next_path))
+        return view_fn(*args, **kwargs)
+    return wrapped

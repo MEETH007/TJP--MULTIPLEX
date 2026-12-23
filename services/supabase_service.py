@@ -156,27 +156,36 @@ def confirm_booking_transactional(supabase, booking_payload, seat_rows, session_
 
     Uses the `confirm_booking_atomic` Postgres RPC when deployed; falls back to
     explicit lock verification + compensating rollback if the RPC is not yet installed.
-    Returns ("ok" | "lock_expired", None).
+    Returns ("ok" | "lock_expired").
     """
     seats = [r["seat_code"] for r in seat_rows]
+    rpc_params = {
+        "p_ticket_id": booking_payload["ticket_id"],
+        "p_name": booking_payload["name"],
+        "p_email": booking_payload["email"],
+        "p_movie_id": booking_payload["movie_id"],
+        "p_movie": booking_payload["movie"],
+        "p_show_date": booking_payload["show_date"],
+        "p_show_time": booking_payload["show_time"],
+        "p_session_id": session_id,
+        "p_seats": seats,
+        "p_ticket_total": booking_payload["ticket_total"],
+        "p_food_total": booking_payload["food_total"],
+        "p_total_price": booking_payload["total_price"],
+        "p_user_id": booking_payload.get("user_id"),
+    }
     try:
-        rpc_res = supabase.rpc(
-            "confirm_booking_atomic",
-            {
-                "p_ticket_id": booking_payload["ticket_id"],
-                "p_name": booking_payload["name"],
-                "p_email": booking_payload["email"],
-                "p_movie_id": booking_payload["movie_id"],
-                "p_movie": booking_payload["movie"],
-                "p_show_date": booking_payload["show_date"],
-                "p_show_time": booking_payload["show_time"],
-                "p_session_id": session_id,
-                "p_seats": seats,
-                "p_ticket_total": booking_payload["ticket_total"],
-                "p_food_total": booking_payload["food_total"],
-                "p_total_price": booking_payload["total_price"],
-            },
-        ).execute()
+        try:
+            rpc_res = supabase.rpc("confirm_booking_atomic", rpc_params).execute()
+        except Exception as arg_err:
+            err_lower = str(arg_err).lower()
+            if "p_user_id" in err_lower or "pgrst202" in err_lower or "could not find the function" in err_lower:
+                # Try legacy 12-arg signature without p_user_id
+                legacy_params = {k: v for k, v in rpc_params.items() if k != "p_user_id"}
+                rpc_res = supabase.rpc("confirm_booking_atomic", legacy_params).execute()
+            else:
+                raise
+
         result_data = rpc_res.data
         if isinstance(result_data, list) and len(result_data) > 0:
             result_data = result_data[0]
@@ -214,6 +223,94 @@ def confirm_booking_transactional(supabase, booking_payload, seat_rows, session_
     return "ok"
 
 
+def cancel_booking_atomic(supabase, ticket_id, user_id=None):
+    """Atomically cancel a booking and delete its booking_seats so seats are released.
+
+    Returns status string: "ok", "not_found", "forbidden", "already_cancelled",
+    or "already_checked_in".
+    """
+    try:
+        rpc_res = supabase.rpc(
+            "cancel_booking_atomic",
+            {"p_ticket_id": ticket_id, "p_user_id": user_id},
+        ).execute()
+        result_data = rpc_res.data
+        if isinstance(result_data, list) and len(result_data) > 0:
+            result_data = result_data[0]
+        if isinstance(result_data, dict) and result_data.get("status"):
+            return result_data["status"]
+    except Exception as rpc_err:
+        err_text = str(rpc_err).lower()
+        rpc_missing = any(
+            marker in err_text
+            for marker in ("pgrst202", "could not find the function", "does not exist", "unknown rpc")
+        )
+        if not rpc_missing:
+            raise
+        logger.warning("cancel_booking_atomic RPC not found; using conditional update fallback.")
+
+    booking = get_booking_by_ticket_id(supabase, ticket_id)
+    if not booking:
+        return "not_found"
+    if user_id is not None and booking.get("user_id") != user_id:
+        return "forbidden"
+    if booking.get("cancelled_at") or str(booking.get("status", "")).lower() == "cancelled":
+        return "already_cancelled"
+    if booking.get("checked_in_at"):
+        return "already_checked_in"
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    res = (
+        supabase.table("bookings")
+        .update({"cancelled_at": now_iso, "status": "cancelled"})
+        .eq("ticket_id", ticket_id)
+        .is_("cancelled_at", "null")
+        .is_("checked_in_at", "null")
+        .execute()
+    )
+    if not res.data:
+        return "already_cancelled"
+
+    supabase.table("booking_seats").delete().eq("ticket_id", ticket_id).execute()
+    return "ok"
+
+
+def get_user_by_email(supabase, email):
+    normalized = str(email or "").strip().lower()
+    if not normalized:
+        return None
+    res = supabase.table("users").select("*").eq("email", normalized).execute()
+    return res.data[0] if res.data else None
+
+
+def get_user_by_id(supabase, user_id):
+    if not user_id:
+        return None
+    res = supabase.table("users").select("id, name, email, created_at").eq("id", user_id).execute()
+    return res.data[0] if res.data else None
+
+
+def create_user(supabase, name, email, password_hash):
+    payload = {
+        "name": str(name).strip()[:120],
+        "email": str(email).strip().lower()[:160],
+        "password_hash": password_hash,
+    }
+    res = supabase.table("users").insert(payload).execute()
+    return res.data[0] if res.data else None
+
+
+def get_bookings_for_user(supabase, user_id):
+    if not user_id:
+        return []
+    return fetch_all_rows(
+        lambda: supabase.table("bookings")
+        .select("*")
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+    )
+
+
 def create_booking_with_seats(supabase, booking_payload, seat_rows):
     """Insert booking and booking_seats, rolling back the booking row if seat insert fails."""
     ticket_id = booking_payload["ticket_id"]
@@ -249,10 +346,10 @@ def get_booking_by_ticket_id(supabase, ticket_id):
 
 
 def mark_ticket_checked_in(supabase, ticket_id):
-    """Atomically mark a ticket checked in only if checked_in_at is NULL.
+    """Atomically mark a ticket checked in only if not checked in and not cancelled.
 
     Returns the ISO timestamp if this request performed the check-in, or None if
-    another scanner already admitted the ticket.
+    another scanner already admitted the ticket or it was cancelled.
     """
     now_iso = datetime.now(timezone.utc).isoformat()
     res = (
@@ -260,6 +357,7 @@ def mark_ticket_checked_in(supabase, ticket_id):
         .update({"checked_in_at": now_iso})
         .eq("ticket_id", ticket_id)
         .is_("checked_in_at", "null")
+        .is_("cancelled_at", "null")
         .execute()
     )
     return now_iso if res.data else None

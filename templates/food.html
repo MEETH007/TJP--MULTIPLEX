@@ -43,14 +43,19 @@
         <h3 style="font-size: 1.05rem; color: #fff; margin-bottom: 12px; border-bottom: 1px solid var(--card-border); padding-bottom: 8px;">
             2. Contact &amp; Boarding Pass Details
         </h3>
+        {% if not session.get('user_id') %}
+        <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 12px;">
+            Checking out as guest. <a href="{{ url_for('auth.login', next=url_for('customer.food_and_snacks')) }}" style="color: var(--primary); text-decoration: underline;">Sign in</a> to save this booking to your account &amp; enable self-serve cancellation.
+        </p>
+        {% endif %}
         <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px;">
             <div>
                 <label for="guest_name" style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Primary Guest Name *</label>
-                <input id="guest_name" type="text" name="name" required maxlength="120" placeholder="Full Name" style="width: 100%;">
+                <input id="guest_name" type="text" name="name" value="{{ session.get('user_name', '') }}" required maxlength="120" placeholder="Full Name" style="width: 100%;">
             </div>
             <div>
                 <label for="guest_email" style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Email Address (for QR pass delivery) *</label>
-                <input id="guest_email" type="email" name="email" required maxlength="160" placeholder="ticket@example.com" style="width: 100%;">
+                <input id="guest_email" type="email" name="email" value="{{ session.get('user_email', '') }}" required maxlength="160" placeholder="ticket@example.com" style="width: 100%;">
             </div>
         </div>
 

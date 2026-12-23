@@ -254,3 +254,34 @@ def evaluate_ticket_window(show_date_str, show_time_str, ist_zone, grace_hours=3
     if current > show_dt + timedelta(hours=grace_hours):
         return "EXPIRED", f"Ticket entry window closed — {show_time_str} show already ended."
     return "OK", ""
+
+
+def is_booking_cancelled(booking):
+    """Return True if a booking dict represents a cancelled booking."""
+    return bool(booking.get("cancelled_at") or str(booking.get("status", "")).lower() == "cancelled")
+
+
+def can_cancel_booking(booking, ist_zone, cutoff_minutes=60, is_admin=False, now_ist=None):
+    """Check whether a booking can be cancelled.
+
+    Returns (allowed: bool, reason: str).
+    """
+    if not booking:
+        return False, "Booking not found."
+    if is_booking_cancelled(booking):
+        return False, "This booking has already been cancelled."
+    if booking.get("checked_in_at"):
+        return False, "Checked-in tickets cannot be cancelled."
+    if is_admin:
+        return True, ""
+
+    show_dt = parse_show_datetime(booking.get("show_date"), booking.get("show_time"), ist_zone)
+    if show_dt is None:
+        return False, "Cannot determine screening time for cancellation."
+
+    current = now_ist or datetime.now(ist_zone)
+    if current >= show_dt:
+        return False, "This screening has already started and cannot be cancelled."
+    if current > show_dt - timedelta(minutes=cutoff_minutes):
+        return False, f"Cancellations close {cutoff_minutes} minutes before showtime."
+    return True, ""

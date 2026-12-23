@@ -5,7 +5,7 @@
 <style>
     .stats-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
         gap: 14px;
         margin-bottom: 22px;
     }
@@ -24,7 +24,7 @@
     }
     .stat-value {
         font-family: 'Space Grotesk', sans-serif;
-        font-size: 1.55rem;
+        font-size: 1.5rem;
         font-weight: 800;
         color: #fff;
         margin-top: 4px;
@@ -54,7 +54,7 @@
     }
     table {
         width: 100%;
-        min-width: 820px;
+        min-width: 900px;
         border-collapse: collapse;
         text-align: left;
         font-size: 0.88rem;
@@ -77,6 +77,7 @@
         white-space: nowrap;
     }
     tr:hover td { background: rgba(255, 255, 255, 0.02); }
+    tr.row-cancelled td { opacity: 0.58; }
     .ticket-code { font-family: monospace; font-weight: 800; color: var(--primary); }
     .seat-badge {
         background: rgba(245, 158, 11, 0.1);
@@ -93,14 +94,10 @@
         font-size: 0.75rem;
         font-weight: 700;
     }
-    .status-pill.in {
-        background: rgba(16, 185, 129, 0.15);
-        color: #10b981;
-    }
-    .status-pill.pending {
-        background: rgba(148, 163, 184, 0.12);
-        color: #94a3b8;
-    }
+    .status-pill.in { background: rgba(16, 185, 129, 0.15); color: #10b981; }
+    .status-pill.pending { background: rgba(148, 163, 184, 0.12); color: #94a3b8; }
+    .status-pill.cancelled { background: rgba(239, 68, 68, 0.16); color: #ef4444; }
+    .btn-xs { padding: 5px 10px; font-size: 0.76rem; border-radius: 8px; }
 </style>
 {% endblock %}
 
@@ -108,8 +105,8 @@
 <div class="card">
     <div class="admin-header">
         <div>
-            <h2 style="font-family: 'Space Grotesk', sans-serif; font-size: 1.6rem; font-weight: 800; color: #fff;">Confirmed Bookings Ledger</h2>
-            <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 4px;">Live ledger connected to Supabase Cloud</p>
+            <h2 style="font-family: 'Space Grotesk', sans-serif; font-size: 1.6rem; font-weight: 800; color: #fff;">Bookings Ledger</h2>
+            <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 4px;">Live ledger connected to Supabase Cloud (KPIs exclude cancelled bookings)</p>
         </div>
 
         <div class="auth-form">
@@ -138,8 +135,12 @@
     {% if is_authenticated %}
         <div class="stats-grid">
             <div class="stat-box">
-                <div class="stat-label">Total Bookings</div>
+                <div class="stat-label">Active Bookings</div>
                 <div class="stat-value">{{ stats.total_bookings }}</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">Cancelled</div>
+                <div class="stat-value" style="color: #ef4444;">{{ stats.cancelled_bookings }}</div>
             </div>
             <div class="stat-box">
                 <div class="stat-label">Seats Sold</div>
@@ -150,7 +151,7 @@
                 <div class="stat-value" style="color: #38bdf8;">{{ stats.checked_in }}</div>
             </div>
             <div class="stat-box">
-                <div class="stat-label">Gross Revenue</div>
+                <div class="stat-label">Gross Demo Total</div>
                 <div class="stat-value" style="color: var(--success);">Rs. {{ "%.2f"|format(stats.total_revenue) }}</div>
             </div>
         </div>
@@ -168,11 +169,12 @@
                             <th>Seats</th>
                             <th>Status</th>
                             <th>Total</th>
+                            <th>Action</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for b in bookings %}
-                        <tr>
+                        <tr class="{% if b.is_cancelled %}row-cancelled{% endif %}">
                             <td><span class="ticket-code">{{ b.ticket_id }}</span></td>
                             <td style="font-weight: 700; color: #fff;">{{ b.name }}</td>
                             <td style="color: var(--text-muted);">{{ b.email or b.phone or 'N/A' }}</td>
@@ -180,13 +182,29 @@
                             <td>{% if b.show_date %}{{ b.show_date }} &bull; {% endif %}{{ b.show_time }}</td>
                             <td><span class="seat-badge">{{ b.seats }}</span></td>
                             <td>
-                                {% if b.checked_in_at %}
+                                {% if b.is_cancelled %}
+                                    <span class="status-pill cancelled">Cancelled</span>
+                                {% elif b.checked_in_at %}
                                     <span class="status-pill in">Checked In</span>
                                 {% else %}
-                                    <span class="status-pill pending">Pending</span>
+                                    <span class="status-pill pending">Confirmed</span>
                                 {% endif %}
                             </td>
-                            <td style="color: var(--success); font-weight: 800;">Rs. {{ "%.2f"|format((b.total_price or 0)|float) }}</td>
+                            <td style="color: {% if b.is_cancelled %}var(--text-muted){% else %}var(--success){% endif %}; font-weight: 800;{% if b.is_cancelled %} text-decoration: line-through;{% endif %}">
+                                Rs. {{ "%.2f"|format((b.total_price or 0)|float) }}
+                            </td>
+                            <td>
+                                {% if b.can_cancel %}
+                                    <form method="POST" action="{{ url_for('auth.cancel_booking', ticket_id=b.ticket_id) }}"
+                                          onsubmit="return confirm('Admin cancel {{ b.ticket_id }} and release seats {{ b.seats }}?');">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="hidden" name="next" value="{{ url_for('admin.view_bookings') }}">
+                                        <button type="submit" class="btn-danger btn-xs">Cancel</button>
+                                    </form>
+                                {% else %}
+                                    <span style="color: #475569; font-size: 0.78rem;">—</span>
+                                {% endif %}
+                            </td>
                         </tr>
                         {% endfor %}
                     </tbody>

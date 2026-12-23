@@ -20,6 +20,15 @@
             </a>
             <nav class="nav-links">
                 <a href="{{ url_for('customer.index') }}" class="nav-pill {% if request.endpoint == 'customer.index' %}active{% endif %}">Home</a>
+                {% if session.get('user_id') %}
+                    <a href="{{ url_for('auth.my_bookings') }}" class="nav-pill {% if request.endpoint == 'auth.my_bookings' %}active{% endif %}">My Bookings</a>
+                    <form method="POST" action="{{ url_for('auth.logout') }}" style="display: inline; margin: 0;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="nav-pill" style="background: transparent; cursor: pointer;">Sign Out</button>
+                    </form>
+                {% else %}
+                    <a href="{{ url_for('auth.login') }}" class="nav-pill {% if request.endpoint in ('auth.login', 'auth.register') %}active{% endif %}">Sign In</a>
+                {% endif %}
                 <a href="{{ url_for('admin.scan_ticket') }}" class="nav-pill {% if request.endpoint == 'admin.scan_ticket' %}active{% endif %}">Gate Scanner</a>
                 <a href="{{ url_for('admin.view_bookings') }}" class="nav-pill primary {% if request.endpoint == 'admin.view_bookings' %}active{% endif %}">Admin Portal &rarr;</a>
             </nav>
@@ -31,12 +40,12 @@
             <div class="flash-container">
                 {% for message in messages %}
                     {% set msg_lower = message|lower %}
-                    {% if 'expired' in msg_lower or 'selection' in msg_lower or 'warning' in msg_lower or 'hold' in msg_lower or 'already' in msg_lower %}
+                    {% if 'expired' in msg_lower or 'selection' in msg_lower or 'warning' in msg_lower or 'hold' in msg_lower or 'already' in msg_lower or 'close ' in msg_lower or 'cannot' in msg_lower %}
                         <div class="flash-alert warning">
                             <span>⏳</span>
                             <span>{{ message }}</span>
                         </div>
-                    {% elif 'incorrect' in msg_lower or 'failed' in msg_lower or 'unauthorized' in msg_lower or 'error' in msg_lower or 'tampered' in msg_lower %}
+                    {% elif 'incorrect' in msg_lower or 'failed' in msg_lower or 'unauthorized' in msg_lower or 'error' in msg_lower or 'tampered' in msg_lower or 'not match' in msg_lower or 'valid email' in msg_lower or 'at least' in msg_lower %}
                         <div class="flash-alert error">
                             <span>⚠️</span>
                             <span>{{ message }}</span>

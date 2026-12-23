@@ -8,9 +8,11 @@ from flask import Blueprint, current_app, flash, redirect, render_template, requ
 from data import (
     FOOD_MENU,
     calculate_server_food_total,
+    can_cancel_booking,
     get_all_shows,
     get_movie_by_id,
     get_valid_booking_dates,
+    is_booking_cancelled,
     is_show_started,
     load_movies_catalog,
     resolve_show_date,
@@ -261,6 +263,8 @@ def confirm_booking():
         "food_total": food_total,
         "total_price": total_price,
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "user_id": session.get("user_id"),
+        "status": "confirmed",
     }
     seat_rows = [
         {
@@ -327,19 +331,20 @@ def confirm_booking():
 def view_ticket_receipt(ticket_id):
     normalized_id = ticket_id.strip().upper()
     provided_sig = request.args.get("sig", "")
-    is_owner = normalized_id in session.get("owned_tickets", [])
+    user_id = session.get("user_id")
+    is_session_owner = normalized_id in session.get("owned_tickets", [])
     is_admin = bool(session.get("admin_unlocked"))
     has_valid_sig = verify_ticket_receipt_signature(
         normalized_id, provided_sig, secret_key=current_app.config["SECRET_KEY"]
     )
 
-    if not (is_owner or is_admin or has_valid_sig):
+    if not (is_session_owner or is_admin or has_valid_sig or user_id):
         return (
             render_template(
                 "error.html",
                 code=403,
                 title="Access Denied",
-                message="This digital ticket pass is private. Open it using your signed confirmation link or from the browser where you booked.",
+                message="This digital ticket pass is private. Open it using your signed confirmation link or sign in to the account that booked it.",
             ),
             403,
         )
@@ -348,18 +353,55 @@ def view_ticket_receipt(ticket_id):
     try:
         booking = get_booking_by_ticket_id(supabase, normalized_id)
         if not booking:
+            if not (is_session_owner or is_admin or has_valid_sig):
+                return (
+                    render_template(
+                        "error.html",
+                        code=403,
+                        title="Access Denied",
+                        message="This digital ticket pass is private.",
+                    ),
+                    403,
+                )
             flash("Ticket receipt not found.")
             return redirect(url_for("customer.index"))
+
+        is_account_owner = bool(user_id and booking.get("user_id") and str(booking.get("user_id")) == str(user_id))
+        if not (is_session_owner or is_admin or has_valid_sig or is_account_owner):
+            return (
+                render_template(
+                    "error.html",
+                    code=403,
+                    title="Access Denied",
+                    message="This digital ticket pass belongs to another account.",
+                ),
+                403,
+            )
+
         movies = _get_catalog()
         movie = get_movie_by_id(booking.get("movie_id"), movies=movies)
         qr_payload = sign_ticket_id(booking["ticket_id"], secret_key=current_app.config["SECRET_KEY"])
         snacks_desc = session.get("recent_snacks", {}).get(booking["ticket_id"], "")
+        cancelled = is_booking_cancelled(booking)
+        can_cancel = False
+        cancel_reason = ""
+        if is_account_owner or is_admin:
+            can_cancel, cancel_reason = can_cancel_booking(
+                booking,
+                current_app.config["IST_ZONE"],
+                cutoff_minutes=current_app.config["CANCEL_CUTOFF_MINUTES"],
+                is_admin=is_admin,
+            )
+
         return render_template(
             "confirmation.html",
             booking=booking,
             movie=movie,
             qr_payload=qr_payload,
             snacks_desc=snacks_desc,
+            is_cancelled=cancelled,
+            can_cancel=can_cancel,
+            cancel_reason=cancel_reason,
         )
     except Exception as e:
         logger.error("Receipt fetch error: %r", e)

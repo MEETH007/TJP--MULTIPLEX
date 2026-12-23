@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Sign In — TJP Cinema{% endblock %}
+
+{% block content %}
+<div class="card" style="max-width: 440px; margin: 34px auto; padding: 34px 28px;">
+    <div style="text-align: center; margin-bottom: 24px;">
+        <h2 style="font-family: 'Space Grotesk', sans-serif; font-size: 1.65rem; font-weight: 800; color: #fff;">Welcome Back</h2>
+        <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 6px;">Sign in to view your bookings or cancel upcoming tickets</p>
+    </div>
+
+    <form method="POST" action="{{ url_for('auth.login') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ next_url }}">
+
+        <div style="display: flex; flex-direction: column; gap: 14px; margin-bottom: 20px;">
+            <div>
+                <label for="login_email" style="font-size: 0.84rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Email Address</label>
+                <input id="login_email" type="email" name="email" value="{{ email }}" required autofocus autocomplete="email" placeholder="you@example.com" style="width: 100%;">
+            </div>
+            <div>
+                <label for="login_password" style="font-size: 0.84rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Password</label>
+                <input id="login_password" type="password" name="password" required autocomplete="current-password" placeholder="••••••••" style="width: 100%;">
+            </div>
+        </div>
+
+        <button type="submit" class="btn" style="width: 100%; padding: 12px; font-size: 0.96rem;">Sign In →</button>
+    </form>
+
+    <p style="text-align: center; color: var(--text-muted); font-size: 0.86rem; margin-top: 20px;">
+        New to TJP Cinema?
+        <a href="{{ url_for('auth.register', next=next_url or None) }}" style="color: var(--primary); font-weight: 700; text-decoration: underline;">Create an account</a>
+    </p>
+</div>
+{% endblock %}

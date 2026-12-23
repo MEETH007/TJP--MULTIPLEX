@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Create Account — TJP Cinema{% endblock %}
+
+{% block content %}
+<div class="card" style="max-width: 460px; margin: 30px auto; padding: 34px 28px;">
+    <div style="text-align: center; margin-bottom: 24px;">
+        <h2 style="font-family: 'Space Grotesk', sans-serif; font-size: 1.65rem; font-weight: 800; color: #fff;">Create Account</h2>
+        <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 6px;">Save your passes and cancel eligible shows anytime</p>
+    </div>
+
+    <form method="POST" action="{{ url_for('auth.register') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ next_url }}">
+
+        <div style="display: flex; flex-direction: column; gap: 14px; margin-bottom: 20px;">
+            <div>
+                <label for="reg_name" style="font-size: 0.84rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Full Name</label>
+                <input id="reg_name" type="text" name="name" value="{{ name }}" required minlength="2" maxlength="120" autocomplete="name" placeholder="Meeth Patel" style="width: 100%;">
+            </div>
+            <div>
+                <label for="reg_email" style="font-size: 0.84rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Email Address</label>
+                <input id="reg_email" type="email" name="email" value="{{ email }}" required maxlength="160" autocomplete="email" placeholder="you@example.com" style="width: 100%;">
+            </div>
+            <div>
+                <label for="reg_password" style="font-size: 0.84rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Password (min. 8 characters)</label>
+                <input id="reg_password" type="password" name="password" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters" style="width: 100%;">
+            </div>
+            <div>
+                <label for="reg_confirm" style="font-size: 0.84rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Confirm Password</label>
+                <input id="reg_confirm" type="password" name="confirm_password" required minlength="8" autocomplete="new-password" placeholder="Re-enter password" style="width: 100%;">
+            </div>
+        </div>
+
+        <button type="submit" class="btn" style="width: 100%; padding: 12px; font-size: 0.96rem;">Create Account →</button>
+    </form>
+
+    <p style="text-align: center; color: var(--text-muted); font-size: 0.86rem; margin-top: 20px;">
+        Already have an account?
+        <a href="{{ url_for('auth.login', next=next_url or None) }}" style="color: var(--primary); font-weight: 700; text-decoration: underline;">Sign in</a>
+    </p>
+</div>
+{% endblock %}

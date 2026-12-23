@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}My Bookings — TJP Cinema{% endblock %}
+
+{% block extra_head %}
+<style>
+    .booking-list {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+    }
+    .booking-item {
+        background: rgba(5, 7, 14, 0.5);
+        border: 1px solid var(--border-glass);
+        border-radius: 16px;
+        padding: 20px 22px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 16px;
+    }
+    .booking-item.cancelled {
+        opacity: 0.68;
+        border-color: rgba(239, 68, 68, 0.25);
+    }
+    .status-badge {
+        display: inline-block;
+        padding: 3px 9px;
+        border-radius: 6px;
+        font-size: 0.72rem;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+    }
+    .status-badge.confirmed { background: rgba(16, 185, 129, 0.15); color: #10b981; }
+    .status-badge.checked-in { background: rgba(56, 189, 248, 0.15); color: #38bdf8; }
+    .status-badge.cancelled { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+    .booking-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 22px; border-bottom: 1px solid var(--border-glass); padding-bottom: 18px;">
+        <div>
+            <h2 style="font-family: 'Space Grotesk', sans-serif; font-size: 1.6rem; font-weight: 800; color: #fff;">My Bookings</h2>
+            <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 4px;">
+                Signed in as <strong style="color: var(--primary);">{{ session.get('user_name') }}</strong> ({{ session.get('user_email') }}) &bull; Free cancellation up to {{ cutoff_minutes }} min before showtime
+            </p>
+        </div>
+        <a href="{{ url_for('customer.index') }}" class="btn">+ Book Tickets</a>
+    </div>
+
+    {% if bookings %}
+        <div class="booking-list">
+            {% for b in bookings %}
+                <div class="booking-item {% if b.is_cancelled %}cancelled{% endif %}">
+                    <div>
+                        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap;">
+                            <span style="font-family: monospace; font-weight: 800; color: var(--primary);">{{ b.ticket_id }}</span>
+                            {% if b.is_cancelled %}
+                                <span class="status-badge cancelled">Cancelled</span>
+                            {% elif b.checked_in_at %}
+                                <span class="status-badge checked-in">Checked In</span>
+                            {% else %}
+                                <span class="status-badge confirmed">Confirmed</span>
+                            {% endif %}
+                        </div>
+                        <h3 style="color: #fff; font-size: 1.18rem; margin-bottom: 4px;">{{ b.movie }}</h3>
+                        <p style="color: var(--text-muted); font-size: 0.86rem;">
+                            {{ b.show_date }} &bull; {{ b.show_time }} &bull; Seats: <strong style="color: #fff;">{{ b.seats }}</strong> &bull;
+                            Demo Total: <strong style="color: {% if b.is_cancelled %}var(--text-muted){% else %}var(--success){% endif %};">Rs. {{ "%.2f"|format((b.total_price or 0)|float) }}</strong>
+                        </p>
+                        {% if not b.is_cancelled and not b.can_cancel and b.cancel_reason %}
+                            <p style="color: #64748b; font-size: 0.78rem; margin-top: 6px;">{{ b.cancel_reason }}</p>
+                        {% endif %}
+                    </div>
+
+                    <div class="booking-actions">
+                        <a href="{{ url_for('customer.view_ticket_receipt', ticket_id=b.ticket_id, sig=b.receipt_sig) }}" class="btn btn-outline">
+                            {% if b.is_cancelled %}View Record{% else %}View Pass{% endif %}
+                        </a>
+                        {% if b.can_cancel %}
+                            <form method="POST" action="{{ url_for('auth.cancel_booking', ticket_id=b.ticket_id) }}"
+                                  onsubmit="return confirm('Cancel booking {{ b.ticket_id }} and release seats {{ b.seats }}?');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="next" value="{{ url_for('auth.my_bookings') }}">
+                                <button type="submit" class="btn-danger">Cancel Booking</button>
+                            </form>
+                        {% endif %}
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div style="text-align: center; padding: 50px 20px; color: var(--text-muted);">
+            <p style="font-size: 1.12rem; color: #fff; margin-bottom: 6px;">No bookings on this account yet.</p>
+            <p style="font-size: 0.88rem; margin-bottom: 18px;">Reserve your seats while signed in so your passes appear here automatically.</p>
+            <a href="{{ url_for('customer.index') }}" class="btn">Browse Movies →</a>
+        </div>
+    {% endif %}
+</div>
+{% endblock %}
