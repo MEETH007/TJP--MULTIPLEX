@@ -1,103 +1,59 @@
 {% extends "base.html" %}
 {% block title %}Gate Scanner — TJP Cinema{% endblock %}
 
-{% block extra_head %}
-<style>
-@keyframes scanline {
-    0% { transform: translateY(0); opacity: 0; }
-    50% { opacity: 1; }
-    100% { transform: translateY(420px); opacity: 0; }
-}
-</style>
-{% endblock %}
-
 {% block content %}
-<div style="max-width: 560px; margin: 28px auto 60px;">
-    <div class="card" style="padding: 36px 30px; position: relative; overflow: hidden;">
-        <div style="position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #f59e0b, transparent); animation: scanline 2.8s ease-in-out infinite;"></div>
-
-        <div style="text-align: center; margin-bottom: 26px;">
-            <div style="width: 52px; height: 52px; margin: 0 auto 14px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 1.5rem;">
-                ⚡
-            </div>
-            <h2 style="font-family: 'Space Grotesk', sans-serif; font-size: 1.7rem; font-weight: 800; color: #fff; margin-bottom: 6px;">Turnstile Gate Scanner</h2>
-            <p style="color: var(--text-muted); font-size: 0.88rem;">Scan a signed QR pass or enter the Ticket ID manually</p>
+<div class="auth-card" style="max-width: 540px;">
+    <div class="surface-panel">
+        <div class="page-heading" style="text-align: center; margin-bottom: 24px;">
+            <span class="eyebrow">Turnstile Control</span>
+            <h1 class="display-title" style="font-size: 2.3rem;">Gate Scanner</h1>
+            <p class="muted-copy" style="margin-top: 6px;">Verify a signed QR pass or enter an 8-character Ticket ID</p>
         </div>
 
         <form method="POST" action="{{ url_for('admin.scan_ticket') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <div style="margin-bottom: 16px;">
-                <input type="text" name="ticket_id" value="{{ searched_id }}" placeholder="TJP-A1B2C3D4 or signed QR token" autofocus required
-                       style="width: 100%; padding: 15px 18px; color: #ffcc00; font-family: monospace; font-size: 1.05rem; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; text-align: center;">
+            <div class="field-group" style="margin-bottom: 16px;">
+                <label class="field-label" for="ticket_id_input">Ticket Pass ID or Signed QR Token</label>
+                <input id="ticket_id_input" type="text" name="ticket_id" value="{{ searched_id }}"
+                       placeholder="TJP-A1B2C3D4" autofocus required
+                       class="mono" style="text-align: center; font-size: 1.05rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--brass-bright); padding: 14px;">
             </div>
-            <button type="submit" class="btn" style="width: 100%; padding: 14px; font-size: 1rem;">
-                Verify &amp; Admit Guest →
-            </button>
+            <button type="submit" class="btn" style="width: 100%; padding: 13px;">Verify &amp; Admit Guest →</button>
         </form>
 
         {% if scan_status %}
             {% set status_code = scan_status[0] %}
             {% set status_msg = scan_status[1] %}
-            {% if status_code == 'VALID' %}
-                <div style="margin-top: 24px; padding: 20px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 16px;">
-                    <div style="color: #10b981; font-weight: 800; font-size: 0.86rem; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 6px;">
-                        ✔ Pass Verified &bull; Admitted
-                    </div>
-                    <p style="color: #cbd5e1; font-size: 0.88rem;">{{ status_msg }}</p>
-            {% elif status_code == 'ALREADY_USED' %}
-                <div style="margin-top: 24px; padding: 20px; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 16px;">
-                    <div style="color: #f59e0b; font-weight: 800; font-size: 0.86rem; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 6px;">
-                        ⛔ Already Checked In — Do Not Admit
-                    </div>
-                    <p style="color: #fde68a; font-size: 0.88rem;">{{ status_msg }}</p>
-            {% elif status_code == 'CANCELLED' %}
-                <div style="margin-top: 24px; padding: 20px; background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.55); border-radius: 16px;">
-                    <div style="color: #ef4444; font-weight: 800; font-size: 0.86rem; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 6px;">
-                        ✖ Booking Cancelled — Do Not Admit
-                    </div>
-                    <p style="color: #fecaca; font-size: 0.88rem;">{{ status_msg }}</p>
-            {% elif status_code == 'EXPIRED' %}
-                <div style="margin-top: 24px; padding: 20px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.5); border-radius: 16px;">
-                    <div style="color: #ef4444; font-weight: 800; font-size: 0.86rem; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 6px;">
-                        ⌛ Ticket Expired — Do Not Admit
-                    </div>
-                    <p style="color: #fecaca; font-size: 0.88rem;">{{ status_msg }}</p>
-            {% elif status_code == 'WRONG_DATE' %}
-                <div style="margin-top: 24px; padding: 20px; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 16px;">
-                    <div style="color: #38bdf8; font-weight: 800; font-size: 0.86rem; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 6px;">
-                        📅 Wrong Screening Date
-                    </div>
-                    <p style="color: #bae6fd; font-size: 0.88rem;">{{ status_msg }}</p>
-            {% elif status_code == 'TAMPERED' %}
-                <div style="margin-top: 24px; padding: 20px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.5); border-radius: 16px;">
-                    <div style="color: #ef4444; font-weight: 800; font-size: 0.86rem; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 6px;">
-                        🚨 Invalid / Tampered QR Signature
-                    </div>
-                    <p style="color: #fecaca; font-size: 0.88rem;">{{ status_msg }}</p>
-            {% else %}
-                <div style="margin-top: 24px; padding: 20px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 16px;">
-                    <div style="color: #ef4444; font-weight: 800; font-size: 0.86rem; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 6px;">
-                        ⚠ Pass Not Found
-                    </div>
-                    <p style="color: #fecaca; font-size: 0.88rem;">{{ status_msg }}</p>
-            {% endif %}
+            {% set cls_map = {
+                'VALID': ('valid', '#9ad3b9', 'Pass Verified • Admitted'),
+                'ALREADY_USED': ('already-used', '#e6c276', 'Already Checked In — Do Not Admit'),
+                'CANCELLED': ('cancelled', '#f0a193', 'Booking Cancelled — Do Not Admit'),
+                'EXPIRED': ('expired', '#f0a193', 'Ticket Expired — Do Not Admit'),
+                'WRONG_DATE': ('wrong-date', '#b1d1e8', 'Wrong Screening Date'),
+                'TAMPERED': ('tampered', '#f0a193', 'Invalid / Tampered QR Signature'),
+            } %}
+            {% set info = cls_map.get(status_code, ('not-found', '#f0a193', 'Pass Not Found')) %}
 
-            {% if ticket %}
-                <div style="margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08);">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <h3 style="color: #fff; font-size: 1.15rem;">{{ ticket.movie }}</h3>
-                        <span style="color: #fff; font-family: monospace; font-weight: 700;">{{ ticket.ticket_id }}</span>
+            <div class="scan-result {{ info[0] }}">
+                <div class="scan-tag" style="color: {{ info[1] }};">{{ info[2] }}</div>
+                <p style="color: var(--ink-soft); font-size: 0.88rem;">{{ status_msg }}</p>
+
+                {% if ticket %}
+                    <div style="margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hairline);">
+                        <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 10px;">
+                            <h3 style="font-family: var(--font-display); font-size: 1.35rem; font-weight: 400; color: var(--ink);">{{ ticket.movie }}</h3>
+                            <span class="mono" style="font-size: 0.82rem; color: var(--brass-bright);">{{ ticket.ticket_id }}</span>
+                        </div>
+                        <p class="muted-copy mono" style="font-size: 0.78rem; margin: 4px 0 8px;">
+                            {% if ticket.show_date %}{{ ticket.show_date }} &bull; {% endif %}{{ ticket.show_time }}
+                        </p>
+                        <div style="display: flex; justify-content: space-between; font-size: 0.86rem;">
+                            <span class="muted-copy">Guest: <strong style="color: var(--ink);">{{ ticket.name }}</strong></span>
+                            <span class="mono" style="color: var(--brass-bright); font-weight: 700;">{{ ticket.seats }}</span>
+                        </div>
                     </div>
-                    <p style="color: var(--text-muted); font-size: 0.86rem; margin-bottom: 10px;">
-                        {% if ticket.show_date %}{{ ticket.show_date }} &bull; {% endif %}{{ ticket.show_time }}
-                    </p>
-                    <div style="display: flex; justify-content: space-between; font-size: 0.9rem;">
-                        <span style="color: var(--text-muted);">Guest: <strong style="color: #fff;">{{ ticket.name }}</strong></span>
-                        <span style="color: #ffcc00; font-weight: 800;">Seats: {{ ticket.seats }}</span>
-                    </div>
-                </div>
-            {% endif %}
-                </div>
+                {% endif %}
+            </div>
         {% endif %}
     </div>
 </div>

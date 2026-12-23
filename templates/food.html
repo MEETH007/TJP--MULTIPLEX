@@ -1,102 +1,133 @@
 {% extends "base.html" %}
 {% block title %}Concessions &amp; Guest Details — TJP Cinema{% endblock %}
+{% block concierge %}{% endblock %}
 
 {% block content %}
-<div class="card" style="max-width: 650px; margin: auto;">
-    <h2 style="text-align:center; color: var(--primary); margin-bottom: 6px;">Cinema Concessions &amp; Guest Details</h2>
-    <p style="text-align:center; color: var(--text-muted); margin-bottom: 14px; font-size: 0.9rem;">
-        Screening: <strong>{{ active_hold.movie }}</strong> &bull; {{ active_hold.show_date }} ({{ active_hold.show_time }})<br>
-        Locked Seats: <strong style="color: var(--primary);">{{ active_hold.seats|join(', ') }}</strong>
+<div class="page-heading">
+    <a href="{{ url_for('customer.select_seats', show_id=active_hold.show_id, date=active_hold.show_date) }}" class="back-link">← Change Seats</a>
+    <h1 class="display-title" style="margin-top: 8px;">Concessions &amp; Pass Details</h1>
+    <p class="muted-copy" style="margin-top: 6px;">
+        <strong>{{ active_hold.movie }}</strong> &bull; {{ active_hold.show_date }} &bull; {{ active_hold.show_time }} &bull;
+        Locked Seats: <span class="mono" style="color: var(--brass-bright);">{{ active_hold.seats|join(', ') }}</span>
     </p>
-    <p style="text-align:center; margin-bottom: 20px;">
-        <span style="display:inline-block;padding:4px 12px;border-radius:999px;font-size:0.78rem;font-weight:700;background:rgba(245,158,11,0.12);color:var(--primary);border:1px solid rgba(245,158,11,0.3);">
-            Demo Booking — No Real Payment Is Charged
-        </span>
-    </p>
-
-    <form id="confirm-booking-form" method="POST" action="{{ url_for('customer.confirm_booking') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="checkout_token" value="{{ checkout_token }}">
-
-        <h3 style="font-size: 1.05rem; color: #fff; margin-bottom: 12px; border-bottom: 1px solid var(--card-border); padding-bottom: 8px;">
-            1. Add Concessions (Optional)
-        </h3>
-        <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px;">
-            {% for key, item in menu.items() %}
-            <div style="background: rgba(0,0,0,0.25); padding: 14px 18px; border-radius: var(--radius-sm); border: 1px solid var(--card-border); display: flex; justify-content: space-between; align-items: center; gap: 12px;">
-                <div>
-                    <strong style="font-size: 0.98rem; color: #fff;">{{ item.image }} {{ item.name }}</strong><br>
-                    <span style="color: var(--primary); font-weight: 700; font-size: 0.92rem;">Rs. {{ "%.0f"|format(item.price) }}</span>
-                    <span style="display: inline-block; margin-left: 8px; font-size: 0.72rem; background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.3); padding: 1px 6px; border-radius: 4px; font-weight: 600;">
-                        {{ item.badge }}
-                    </span>
-                </div>
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <label for="qty_{{ key }}" style="font-size: 0.85rem; color: var(--text-muted);">Qty:</label>
-                    <input id="qty_{{ key }}" type="number" name="qty_{{ key }}" data-price="{{ item.price }}" class="food-qty" value="0" min="0" max="{{ max_food_qty }}"
-                           style="width: 68px; text-align: center; font-weight: 700;">
-                </div>
-            </div>
-            {% endfor %}
-        </div>
-
-        <h3 style="font-size: 1.05rem; color: #fff; margin-bottom: 12px; border-bottom: 1px solid var(--card-border); padding-bottom: 8px;">
-            2. Contact &amp; Boarding Pass Details
-        </h3>
-        {% if not session.get('user_id') %}
-        <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 12px;">
-            Checking out as guest. <a href="{{ url_for('auth.login', next=url_for('customer.food_and_snacks')) }}" style="color: var(--primary); text-decoration: underline;">Sign in</a> to save this booking to your account &amp; enable self-serve cancellation.
-        </p>
-        {% endif %}
-        <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px;">
-            <div>
-                <label for="guest_name" style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Primary Guest Name *</label>
-                <input id="guest_name" type="text" name="name" value="{{ session.get('user_name', '') }}" required maxlength="120" placeholder="Full Name" style="width: 100%;">
-            </div>
-            <div>
-                <label for="guest_email" style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Email Address (for QR pass delivery) *</label>
-                <input id="guest_email" type="email" name="email" value="{{ session.get('user_email', '') }}" required maxlength="160" placeholder="ticket@example.com" style="width: 100%;">
-            </div>
-        </div>
-
-        <div style="margin-top: 20px; padding: 16px; background: rgba(0,0,0,0.3); border-radius: var(--radius-sm); text-align: center; border: 1px solid var(--card-border);">
-            <p style="font-size: 0.95rem; color: var(--text-muted);">
-                Tickets: <strong>Rs. {{ "%.2f"|format(active_hold.ticket_total) }}</strong> &bull;
-                Concessions: <strong style="color: var(--primary);">Rs. <span id="food-sum">0</span></strong> &bull;
-                Demo Total: <strong style="color: var(--success);">Rs. <span id="grand-sum">{{ "%.2f"|format(active_hold.ticket_total) }}</span></strong>
-            </p>
-        </div>
-
-        <div style="text-align:center; margin-top: 22px;">
-            <button type="submit" id="confirm-btn" class="btn" style="padding: 13px 30px; font-size: 1rem; width: 100%;">
-                Confirm Demo Booking &amp; Generate Pass →
-            </button>
-        </div>
-    </form>
 </div>
+
+<form id="confirm-booking-form" method="POST" action="{{ url_for('customer.confirm_booking') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="checkout_token" value="{{ checkout_token }}">
+
+    <div class="concessions-layout">
+        <div>
+            <span class="eyebrow">01 &bull; Pure-Veg Pantry (Optional)</span>
+            <div class="menu-list">
+                {% for key, item in menu.items() %}
+                <div class="menu-row" data-menu-row="{{ key }}">
+                    <div class="menu-meta">
+                        <span class="menu-emoji" aria-hidden="true">{{ item.image }}</span>
+                        <div>
+                            <div class="menu-name">{{ item.name }}</div>
+                            <div class="menu-sub">
+                                <span>Rs. {{ "%.0f"|format(item.price) }}</span>
+                                <span class="veg-mark">{{ item.badge }}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="qty-stepper" aria-label="Quantity for {{ item.name }}">
+                        <button type="button" class="qty-btn" onclick="stepQty('qty_{{ key }}', -1)" aria-label="Decrease">−</button>
+                        <input id="qty_{{ key }}" type="number" name="qty_{{ key }}" data-price="{{ item.price }}" data-name="{{ item.name }}" data-row="{{ key }}" class="food-qty" value="0" min="0" max="{{ max_food_qty }}">
+                        <button type="button" class="qty-btn" onclick="stepQty('qty_{{ key }}', 1)" aria-label="Increase">+</button>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <aside class="surface-panel summary-sticky">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px;">
+                <span class="eyebrow" style="margin: 0;">02 &bull; Guest Pass</span>
+                <span class="demo-pill">Demo — No Real Payment</span>
+            </div>
+
+            {% if not session.get('user_id') %}
+                <p class="muted-copy" style="font-size: 0.82rem; margin-bottom: 16px;">
+                    Checking out as guest. <a href="{{ url_for('auth.login', next=url_for('customer.food_and_snacks')) }}" style="color: var(--brass-bright); text-decoration: underline;">Sign in</a> to save this pass and enable self-serve cancellation.
+                </p>
+            {% endif %}
+
+            <div style="display: flex; flex-direction: column; gap: 14px;">
+                <div class="field-group">
+                    <label class="field-label" for="guest_name">Primary Guest Name</label>
+                    <input id="guest_name" type="text" name="name" value="{{ session.get('user_name', '') }}" required maxlength="120" placeholder="Full Name">
+                </div>
+                <div class="field-group">
+                    <label class="field-label" for="guest_email">Email for QR Pass</label>
+                    <input id="guest_email" type="email" name="email" value="{{ session.get('user_email', '') }}" required maxlength="160" placeholder="you@example.com">
+                </div>
+            </div>
+
+            <div class="summary-divider"></div>
+
+            <div class="summary-row">
+                <span>Seats ({{ active_hold.seats|join(', ') }})</span>
+                <span class="mono">Rs. {{ "{:,.2f}".format(active_hold.ticket_total) }}</span>
+            </div>
+            <div class="summary-row">
+                <span>Concessions</span>
+                <span class="mono" style="color: var(--brass-bright);">Rs. <span id="food-sum">0.00</span></span>
+            </div>
+            <div id="food-item-preview" style="font-size: 0.78rem; color: var(--ink-muted); margin-bottom: 6px;"></div>
+
+            <div class="summary-row total">
+                <span>Demo Total</span>
+                <span class="mono" style="color: var(--sage);">Rs. <span id="grand-sum">{{ "{:,.2f}".format(active_hold.ticket_total) }}</span></span>
+            </div>
+
+            <button type="submit" id="confirm-btn" class="btn" style="width: 100%; margin-top: 18px; padding: 13px 22px;">
+                Confirm Demo Booking →
+            </button>
+        </aside>
+    </div>
+</form>
 {% endblock %}
 
 {% block extra_scripts %}
 <script>
     const ticketTotal = {{ active_hold.ticket_total|float }};
-    const foodInputs = document.querySelectorAll(".food-qty");
+    const maxQty = {{ max_food_qty }};
+    const foodInputs = Array.from(document.querySelectorAll(".food-qty"));
     const foodSumElem = document.getElementById("food-sum");
     const grandSumElem = document.getElementById("grand-sum");
+    const previewElem = document.getElementById("food-item-preview");
+
+    function stepQty(id, delta) {
+        const input = document.getElementById(id);
+        if (!input) return;
+        const next = Math.max(0, Math.min(maxQty, (parseInt(input.value, 10) || 0) + delta));
+        input.value = next;
+        updateTotals();
+    }
 
     function updateTotals() {
         let sum = 0;
+        const chosen = [];
         foodInputs.forEach((i) => {
-            const qty = Math.max(0, Math.min({{ max_food_qty }}, parseInt(i.value, 10) || 0));
+            const qty = Math.max(0, Math.min(maxQty, parseInt(i.value, 10) || 0));
             const price = parseFloat(i.getAttribute("data-price")) || 0;
-            sum += qty * price;
+            const row = document.querySelector(`[data-menu-row="${i.getAttribute('data-row')}"]`);
+            if (row) row.classList.toggle("has-qty", qty > 0);
+            if (qty > 0) {
+                sum += qty * price;
+                chosen.push(`${qty}× ${i.getAttribute("data-name")}`);
+            }
         });
-        foodSumElem.textContent = sum.toLocaleString("en-IN");
+        foodSumElem.textContent = sum.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         grandSumElem.textContent = (ticketTotal + sum).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        previewElem.textContent = chosen.join(", ");
     }
 
     foodInputs.forEach((input) => input.addEventListener("input", updateTotals));
 
-    // Prevent accidental double-click submissions
     const form = document.getElementById("confirm-booking-form");
     const confirmBtn = document.getElementById("confirm-btn");
     let submitted = false;

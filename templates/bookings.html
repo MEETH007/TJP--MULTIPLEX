@@ -1,164 +1,65 @@
 {% extends "base.html" %}
 {% block title %}Admin Ledger — TJP Cinema{% endblock %}
 
-{% block extra_head %}
-<style>
-    .stats-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-        gap: 14px;
-        margin-bottom: 22px;
-    }
-    .stat-box {
-        background: rgba(5, 7, 14, 0.5);
-        border: 1px solid var(--border-glass);
-        border-radius: 14px;
-        padding: 16px 18px;
-    }
-    .stat-label {
-        font-size: 0.74rem;
-        text-transform: uppercase;
-        letter-spacing: 1px;
-        color: var(--text-muted);
-        font-weight: 700;
-    }
-    .stat-value {
-        font-family: 'Space Grotesk', sans-serif;
-        font-size: 1.5rem;
-        font-weight: 800;
-        color: #fff;
-        margin-top: 4px;
-    }
-    .admin-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 16px;
-        margin-bottom: 22px;
-        border-bottom: 1px solid var(--border-glass);
-        padding-bottom: 18px;
-    }
-    .auth-form {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        flex-wrap: wrap;
-    }
-    .table-wrapper {
-        width: 100%;
-        overflow-x: auto;
-        border-radius: 14px;
-        border: 1px solid var(--border-glass);
-        background: rgba(5, 7, 14, 0.4);
-    }
-    table {
-        width: 100%;
-        min-width: 900px;
-        border-collapse: collapse;
-        text-align: left;
-        font-size: 0.88rem;
-    }
-    th {
-        background: rgba(5, 7, 14, 0.85);
-        color: var(--text-muted);
-        font-weight: 700;
-        text-transform: uppercase;
-        font-size: 0.72rem;
-        letter-spacing: 1px;
-        padding: 14px 16px;
-        border-bottom: 1px solid var(--border-glass);
-        white-space: nowrap;
-    }
-    td {
-        padding: 13px 16px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-        color: #cbd5e1;
-        white-space: nowrap;
-    }
-    tr:hover td { background: rgba(255, 255, 255, 0.02); }
-    tr.row-cancelled td { opacity: 0.58; }
-    .ticket-code { font-family: monospace; font-weight: 800; color: var(--primary); }
-    .seat-badge {
-        background: rgba(245, 158, 11, 0.1);
-        color: var(--primary);
-        border: 1px solid rgba(245, 158, 11, 0.25);
-        padding: 3px 8px;
-        border-radius: 6px;
-        font-weight: 700;
-        font-size: 0.8rem;
-    }
-    .status-pill {
-        padding: 3px 8px;
-        border-radius: 6px;
-        font-size: 0.75rem;
-        font-weight: 700;
-    }
-    .status-pill.in { background: rgba(16, 185, 129, 0.15); color: #10b981; }
-    .status-pill.pending { background: rgba(148, 163, 184, 0.12); color: #94a3b8; }
-    .status-pill.cancelled { background: rgba(239, 68, 68, 0.16); color: #ef4444; }
-    .btn-xs { padding: 5px 10px; font-size: 0.76rem; border-radius: 8px; }
-</style>
-{% endblock %}
-
 {% block content %}
-<div class="card">
-    <div class="admin-header">
+<div class="surface-panel">
+    <div style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 18px; padding-bottom: 22px; margin-bottom: 24px; border-bottom: 1px solid var(--hairline);">
         <div>
-            <h2 style="font-family: 'Space Grotesk', sans-serif; font-size: 1.6rem; font-weight: 800; color: #fff;">Bookings Ledger</h2>
-            <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 4px;">Live ledger connected to Supabase Cloud (KPIs exclude cancelled bookings)</p>
+            <span class="eyebrow">Box Office Console</span>
+            <h1 class="display-title" style="font-size: 2.3rem;">Bookings Ledger</h1>
+            <p class="muted-copy" style="margin-top: 4px;">Live Supabase ledger &bull; KPIs exclude cancelled bookings</p>
         </div>
 
-        <div class="auth-form">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
             {% if not is_authenticated %}
-                <form method="POST" action="{{ url_for('admin.view_bookings') }}" class="auth-form">
+                <form method="POST" action="{{ url_for('admin.view_bookings') }}" style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="password" name="admin_pass" placeholder="Admin Passcode" required autocomplete="current-password">
+                    <input type="password" name="admin_pass" placeholder="Admin Passcode" required autocomplete="current-password" style="width: 200px;">
                     <button type="submit" name="action" value="authenticate" class="btn">Unlock Ledger</button>
                 </form>
             {% else %}
-                <form method="POST" action="{{ url_for('admin.view_bookings') }}" class="auth-form">
+                <form method="POST" action="{{ url_for('admin.view_bookings') }}" style="display: flex; gap: 8px; flex-wrap: wrap;">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" name="action" value="send_report" class="btn btn-outline">📊 Daily Briefing</button>
-                    <button type="submit" name="action" value="logout" class="btn btn-outline">🔒 Lock</button>
+                    <button type="submit" name="action" value="send_report" class="btn btn-outline btn-sm">Daily Briefing</button>
+                    <button type="submit" name="action" value="logout" class="btn btn-outline btn-sm">Lock</button>
                 </form>
-                <form method="POST" action="{{ url_for('admin.view_bookings') }}" class="auth-form"
+                <form method="POST" action="{{ url_for('admin.view_bookings') }}" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;"
                       onsubmit="return confirm('WARNING: Permanently delete all booking records and seat holds from Supabase?');">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="password" name="admin_pass" placeholder="Wipe Passcode" style="width: 155px;" required>
-                    <button type="submit" name="action" value="reset_bookings" class="btn-danger">⚠️ Reset All</button>
+                    <input type="password" name="admin_pass" placeholder="Wipe Passcode" required style="width: 150px; padding: 7px 12px; font-size: 0.82rem;">
+                    <button type="submit" name="action" value="reset_bookings" class="btn-danger btn-sm">Reset All</button>
                 </form>
             {% endif %}
         </div>
     </div>
 
     {% if is_authenticated %}
-        <div class="stats-grid">
-            <div class="stat-box">
-                <div class="stat-label">Active Bookings</div>
-                <div class="stat-value">{{ stats.total_bookings }}</div>
+        <div class="kpi-strip">
+            <div class="kpi-cell">
+                <div class="kpi-label">Active Bookings</div>
+                <div class="kpi-val">{{ stats.total_bookings }}</div>
             </div>
-            <div class="stat-box">
-                <div class="stat-label">Cancelled</div>
-                <div class="stat-value" style="color: #ef4444;">{{ stats.cancelled_bookings }}</div>
+            <div class="kpi-cell">
+                <div class="kpi-label">Cancelled</div>
+                <div class="kpi-val" style="color: #f0a193;">{{ stats.cancelled_bookings }}</div>
             </div>
-            <div class="stat-box">
-                <div class="stat-label">Seats Sold</div>
-                <div class="stat-value">{{ stats.total_seats }}</div>
+            <div class="kpi-cell">
+                <div class="kpi-label">Seats Sold</div>
+                <div class="kpi-val">{{ stats.total_seats }}</div>
             </div>
-            <div class="stat-box">
-                <div class="stat-label">Checked In</div>
-                <div class="stat-value" style="color: #38bdf8;">{{ stats.checked_in }}</div>
+            <div class="kpi-cell">
+                <div class="kpi-label">Checked In</div>
+                <div class="kpi-val" style="color: var(--sky);">{{ stats.checked_in }}</div>
             </div>
-            <div class="stat-box">
-                <div class="stat-label">Gross Demo Total</div>
-                <div class="stat-value" style="color: var(--success);">Rs. {{ "%.2f"|format(stats.total_revenue) }}</div>
+            <div class="kpi-cell">
+                <div class="kpi-label">Demo Total</div>
+                <div class="kpi-val" style="color: var(--sage);">Rs. {{ "%.0f"|format(stats.total_revenue) }}</div>
             </div>
         </div>
 
         {% if bookings %}
-            <div class="table-wrapper">
-                <table>
+            <div class="table-scroll">
+                <table class="ledger-table">
                     <thead>
                         <tr>
                             <th>Ticket ID</th>
@@ -174,23 +75,23 @@
                     </thead>
                     <tbody>
                         {% for b in bookings %}
-                        <tr class="{% if b.is_cancelled %}row-cancelled{% endif %}">
-                            <td><span class="ticket-code">{{ b.ticket_id }}</span></td>
-                            <td style="font-weight: 700; color: #fff;">{{ b.name }}</td>
-                            <td style="color: var(--text-muted);">{{ b.email or b.phone or 'N/A' }}</td>
+                        <tr class="{% if b.is_cancelled %}is-cancelled{% endif %}">
+                            <td><span class="mono" style="color: var(--brass-bright); font-weight: 700;">{{ b.ticket_id }}</span></td>
+                            <td style="color: var(--ink); font-weight: 600;">{{ b.name }}</td>
+                            <td style="color: var(--ink-muted);">{{ b.email or b.phone or 'N/A' }}</td>
                             <td>{{ b.movie }}</td>
-                            <td>{% if b.show_date %}{{ b.show_date }} &bull; {% endif %}{{ b.show_time }}</td>
-                            <td><span class="seat-badge">{{ b.seats }}</span></td>
+                            <td class="mono" style="font-size: 0.78rem;">{% if b.show_date %}{{ b.show_date }} &bull; {% endif %}{{ b.show_time }}</td>
+                            <td><span class="mono" style="color: var(--brass-bright); font-size: 0.8rem;">{{ b.seats }}</span></td>
                             <td>
                                 {% if b.is_cancelled %}
                                     <span class="status-pill cancelled">Cancelled</span>
                                 {% elif b.checked_in_at %}
-                                    <span class="status-pill in">Checked In</span>
+                                    <span class="status-pill checked-in">Checked In</span>
                                 {% else %}
-                                    <span class="status-pill pending">Confirmed</span>
+                                    <span class="status-pill confirmed">Confirmed</span>
                                 {% endif %}
                             </td>
-                            <td style="color: {% if b.is_cancelled %}var(--text-muted){% else %}var(--success){% endif %}; font-weight: 800;{% if b.is_cancelled %} text-decoration: line-through;{% endif %}">
+                            <td class="mono" style="color: {% if b.is_cancelled %}var(--ink-muted){% else %}var(--sage){% endif %};{% if b.is_cancelled %} text-decoration: line-through;{% endif %}">
                                 Rs. {{ "%.2f"|format((b.total_price or 0)|float) }}
                             </td>
                             <td>
@@ -199,10 +100,10 @@
                                           onsubmit="return confirm('Admin cancel {{ b.ticket_id }} and release seats {{ b.seats }}?');">
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <input type="hidden" name="next" value="{{ url_for('admin.view_bookings') }}">
-                                        <button type="submit" class="btn-danger btn-xs">Cancel</button>
+                                        <button type="submit" class="btn-danger btn-sm">Cancel</button>
                                     </form>
                                 {% else %}
-                                    <span style="color: #475569; font-size: 0.78rem;">—</span>
+                                    <span style="color: var(--ink-dim);">—</span>
                                 {% endif %}
                             </td>
                         </tr>
@@ -211,15 +112,15 @@
                 </table>
             </div>
         {% else %}
-            <div style="text-align: center; padding: 50px 20px; color: var(--text-muted);">
-                <p style="font-size: 1.1rem; color: #fff; margin-bottom: 6px;">✨ Ledger is currently empty.</p>
-                <p style="font-size: 0.88rem;">No active bookings found in Supabase.</p>
+            <div style="text-align: center; padding: 54px 20px;">
+                <p style="font-family: var(--font-display); font-size: 1.5rem; color: var(--ink); margin-bottom: 6px;">Ledger is empty</p>
+                <p class="muted-copy">No bookings found in Supabase yet.</p>
             </div>
         {% endif %}
     {% else %}
-        <div style="text-align: center; padding: 50px 20px; color: var(--text-muted);">
-            <p style="font-size: 1.15rem; color: #fff; margin-bottom: 6px;">🔒 Ledger Locked</p>
-            <p style="font-size: 0.88rem;">Enter your Admin Passcode above to view live bookings and management controls.</p>
+        <div style="text-align: center; padding: 54px 20px;">
+            <p style="font-family: var(--font-display); font-size: 1.65rem; color: var(--ink); margin-bottom: 6px;">Ledger Locked</p>
+            <p class="muted-copy">Enter your Admin Passcode above to view live bookings and management controls.</p>
         </div>
     {% endif %}
 </div>

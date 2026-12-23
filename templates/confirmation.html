@@ -4,91 +4,93 @@
 {% block content %}
 {% set qr_code_url = "https://quickchart.io/qr?text=" ~ (qr_payload|urlencode) ~ "&size=220&margin=1" %}
 
-<div class="card" style="max-width: 520px; margin: 20px auto; padding: 0; overflow: hidden; background: #111827;">
-    {% if is_cancelled %}
-    <div style="background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%); padding: 20px; text-align: center; color: #fff;">
-        <h2 style="margin: 0; font-size: 1.4rem;">Booking Cancelled</h2>
-        <p style="margin: 4px 0 0; opacity: 0.92; font-size: 0.84rem;">Seats have been released &bull; This pass is no longer valid for entry</p>
-    </div>
-    {% else %}
-    <div style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); padding: 20px; text-align: center; color: #fff;">
-        <h2 style="margin: 0; font-size: 1.4rem;">🎟️ Demo Booking Confirmed!</h2>
-        <p style="margin: 4px 0 0; opacity: 0.92; font-size: 0.84rem;">No real payment charged &bull; Signed QR pass ready for the gate</p>
-    </div>
-    {% endif %}
-
-    <div style="padding: 24px; text-align: center;">
-        {% if not is_cancelled %}
-        <div style="background: #fff; padding: 14px; display: inline-block; border-radius: 12px; margin: 8px auto 16px;">
-            <img src="{{ qr_code_url }}" alt="Ticket QR Code" width="180" height="180" style="display: block;">
-        </div>
-        {% else %}
-        <div style="margin: 8px auto 16px; padding: 14px 18px; border-radius: 12px; background: rgba(239, 68, 68, 0.1); border: 1px dashed rgba(239, 68, 68, 0.45); color: #fecaca; font-weight: 700; font-size: 0.88rem;">
-            QR Pass Revoked — Cancelled{% if booking.cancelled_at %} ({{ booking.cancelled_at }}){% endif %}
-        </div>
-        {% endif %}
-
-        <div style="margin-bottom: 18px;">
-            <span style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted);">Ticket Pass ID</span>
-            <h3 style="color: var(--primary); font-family: monospace; font-size: 1.5rem; margin-top: 2px;">{{ booking.ticket_id }}</h3>
-        </div>
-
-        <div style="text-align: left; border-top: 1px dashed #374151; border-bottom: 1px dashed #374151; padding: 18px 0; margin-bottom: 18px;">
-            <div style="margin-bottom: 14px;">
-                <span style="font-size: 0.8rem; color: var(--text-muted);">Movie Title</span>
-                <h3 style="color: #fff; margin: 2px 0 0; font-size: 1.25rem;">{{ booking.movie }}</h3>
-                {% if movie %}<p style="color: var(--text-muted); font-size: 0.82rem; margin-top: 2px;">{{ movie.screen }}</p>{% endif %}
-            </div>
-
-            <div style="display: flex; justify-content: space-between; margin-bottom: 12px; gap: 12px;">
-                <div>
-                    <span style="font-size: 0.75rem; color: var(--text-muted);">Showtime</span>
-                    <p style="color: #fff; font-weight: 600; margin: 2px 0 0;">{% if booking.show_date %}{{ booking.show_date }} &bull; {% endif %}{{ booking.show_time }}</p>
-                </div>
-                <div style="text-align: right;">
-                    <span style="font-size: 0.75rem; color: var(--text-muted);">{% if is_cancelled %}Released Seats{% else %}Reserved Seats{% endif %}</span>
-                    <p style="color: var(--primary); font-weight: 700; margin: 2px 0 0;">{{ booking.seats }}</p>
-                </div>
-            </div>
-
-            {% if snacks_desc or (booking.food_total and booking.food_total|float > 0) %}
-            <div style="margin-bottom: 12px;">
-                <span style="font-size: 0.75rem; color: var(--text-muted);">Concessions</span>
-                <p style="color: #cbd5e1; font-size: 0.88rem; margin: 2px 0 0;">
-                    {% if snacks_desc %}{{ snacks_desc }} &bull; {% endif %}Rs. {{ "%.2f"|format(booking.food_total|float) }}
-                </p>
-            </div>
+<div class="ticket-wrap">
+    <article class="ticket-card">
+        <div class="ticket-head {% if is_cancelled %}cancelled{% endif %}">
+            {% if is_cancelled %}
+                <span class="eyebrow" style="color: #f0a193; margin-bottom: 4px;">Cancelled &bull; Seats Released</span>
+                <h1>Booking Cancelled</h1>
+                <p class="muted-copy" style="font-size: 0.84rem;">This pass is no longer valid for gate entry.</p>
+            {% else %}
+                <span class="eyebrow" style="color: #9ad3b9; margin-bottom: 4px;">Admit One &bull; Demo Pass</span>
+                <h1>{{ booking.movie }}</h1>
+                <p class="muted-copy" style="font-size: 0.84rem;">No real payment charged &bull; Signed QR pass ready for the turnstile</p>
             {% endif %}
+        </div>
 
-            <div style="display: flex; justify-content: space-between; gap: 12px;">
+        <div class="ticket-body">
+            <div class="ticket-grid">
                 <div>
-                    <span style="font-size: 0.75rem; color: var(--text-muted);">Guest Name</span>
-                    <p style="color: #fff; margin: 2px 0 0;">{{ booking.name }}</p>
+                    <span class="ticket-field-label">Screening</span>
+                    <span class="ticket-field-val">{% if movie %}{{ movie.screen }}{% else %}{{ booking.movie }}{% endif %}</span>
                 </div>
-                <div style="text-align: right;">
-                    <span style="font-size: 0.75rem; color: var(--text-muted);">Demo Total (Not Charged)</span>
-                    <p style="color: {% if is_cancelled %}var(--text-muted){% else %}#22c55e{% endif %}; font-weight: 700; margin: 2px 0 0;{% if is_cancelled %} text-decoration: line-through;{% endif %}">Rs. {{ "%.2f"|format(booking.total_price|float) }}</p>
+                <div>
+                    <span class="ticket-field-label">Date &amp; Time</span>
+                    <span class="ticket-field-val mono" style="font-size: 0.86rem;">{% if booking.show_date %}{{ booking.show_date }} &bull; {% endif %}{{ booking.show_time }}</span>
                 </div>
+                <div>
+                    <span class="ticket-field-label">{% if is_cancelled %}Released Seats{% else %}Reserved Seats{% endif %}</span>
+                    <span class="ticket-field-val mono" style="color: var(--brass-bright);">{{ booking.seats }}</span>
+                </div>
+                <div>
+                    <span class="ticket-field-label">Demo Total (Not Charged)</span>
+                    <span class="ticket-field-val mono" style="{% if is_cancelled %}color: var(--ink-muted); text-decoration: line-through;{% else %}color: var(--sage);{% endif %}">
+                        Rs. {{ "%.2f"|format(booking.total_price|float) }}
+                    </span>
+                </div>
+                <div>
+                    <span class="ticket-field-label">Guest</span>
+                    <span class="ticket-field-val">{{ booking.name }}</span>
+                </div>
+                {% if snacks_desc or (booking.food_total and booking.food_total|float > 0) %}
+                <div>
+                    <span class="ticket-field-label">Concessions</span>
+                    <span class="ticket-field-val" style="font-size: 0.84rem;">
+                        {% if snacks_desc %}{{ snacks_desc }} &bull; {% endif %}Rs. {{ "%.2f"|format(booking.food_total|float) }}
+                    </span>
+                </div>
+                {% endif %}
             </div>
         </div>
 
-        <div class="no-print" style="display: flex; gap: 12px; margin-top: 14px; flex-wrap: wrap;">
+        <div class="ticket-perforation" aria-hidden="true">
+            <div class="ticket-perf-line"></div>
+        </div>
+
+        <div class="ticket-stub">
             {% if not is_cancelled %}
-                <button type="button" onclick="window.print()" class="btn btn-outline" style="flex: 1;">🖨️ Print Pass</button>
+                <div class="qr-frame">
+                    <img src="{{ qr_code_url }}" alt="Ticket QR Code" width="176" height="176">
+                </div>
+            {% else %}
+                <div class="revoked-stamp">
+                    QR Pass Revoked — Cancelled{% if booking.cancelled_at %} ({{ booking.cancelled_at }}){% endif %}
+                </div>
             {% endif %}
-            <a href="{{ url_for('customer.index') }}" class="btn" style="flex: 1;">← Book Another</a>
-        </div>
 
-        {% if can_cancel %}
-            <form class="no-print" method="POST" action="{{ url_for('auth.cancel_booking', ticket_id=booking.ticket_id) }}" style="margin-top: 12px;"
-                  onsubmit="return confirm('Cancel booking {{ booking.ticket_id }} and release seats {{ booking.seats }}?');">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
-                <button type="submit" class="btn-danger" style="width: 100%;">Cancel Booking &amp; Release Seats</button>
-            </form>
-        {% elif cancel_reason and not is_cancelled %}
-            <p class="no-print" style="color: #64748b; font-size: 0.8rem; margin-top: 12px;">{{ cancel_reason }}</p>
-        {% endif %}
-    </div>
+            <div>
+                <span class="ticket-field-label">Ticket Pass ID</span>
+                <div class="ticket-id-stamp">{{ booking.ticket_id }}</div>
+            </div>
+
+            <div class="no-print" style="display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap;">
+                {% if not is_cancelled %}
+                    <button type="button" onclick="window.print()" class="btn btn-outline" style="flex: 1;">Print Pass</button>
+                {% endif %}
+                <a href="{{ url_for('customer.index') }}" class="btn" style="flex: 1;">Book Another</a>
+            </div>
+
+            {% if can_cancel %}
+                <form class="no-print" method="POST" action="{{ url_for('auth.cancel_booking', ticket_id=booking.ticket_id) }}" style="margin-top: 12px;"
+                      onsubmit="return confirm('Cancel booking {{ booking.ticket_id }} and release seats {{ booking.seats }}?');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+                    <button type="submit" class="btn-danger" style="width: 100%;">Cancel Booking &amp; Release Seats</button>
+                </form>
+            {% elif cancel_reason and not is_cancelled %}
+                <p class="no-print muted-copy" style="font-size: 0.78rem; margin-top: 12px;">{{ cancel_reason }}</p>
+            {% endif %}
+        </div>
+    </article>
 </div>
 {% endblock %}

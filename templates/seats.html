@@ -1,225 +1,61 @@
 {% extends "base.html" %}
-{% block content %}
+{% block title %}Select Seats — {{ show.movie }} — TJP Cinema{% endblock %}
+{% block concierge_btn_class %}lifted{% endblock %}
 
-<!-- Macro checking real-time unavailable/locked sets -->
-{% macro render_pvr_seat(row_char, col_num) %}
+{% macro render_pvr_seat(row_char, col_num, tier_label) %}
     {% set seat_code = row_char ~ col_num|string %}
     {% if seat_code in unavailable_seats and seat_code not in my_locked_seats %}
-        <div class="seat-pill occupied" title="Booked or Locked by another guest">{{ col_num }}</div>
+        <div class="seat-pill occupied" data-seat="{{ seat_code }}" data-tier="{{ tier_label }}" title="{{ seat_code }} — Unavailable">{{ col_num }}</div>
     {% else %}
         <label style="margin: 0; line-height: 0;">
-            <input type="checkbox" name="seats" value="{{ seat_code }}" style="display:none;" class="seat-checkbox" {% if seat_code in my_locked_seats %}checked{% endif %}>
-            <div class="seat-pill available {% if seat_code in my_locked_seats %}selected{% endif %}" data-seat="{{ seat_code }}">{{ col_num }}</div>
+            <input type="checkbox" name="seats" value="{{ seat_code }}" style="display:none;" class="seat-checkbox"
+                   data-row="{{ row_char }}" data-col="{{ col_num }}" data-tier="{{ tier_label }}"
+                   {% if seat_code in my_locked_seats %}checked{% endif %}>
+            <div class="seat-pill available {% if seat_code in my_locked_seats %}selected{% endif %}"
+                 data-seat="{{ seat_code }}"
+                 data-row="{{ row_char }}"
+                 data-col="{{ col_num }}"
+                 data-tier="{{ tier_label }}">{{ col_num }}</div>
         </label>
     {% endif %}
 {% endmacro %}
 
-<style>
-    /* PVR Curved Screen Arc */
-    .screen-arc-container {
-        text-align: center;
-        margin: 10px auto 25px auto;
-        max-width: 640px;
-        padding: 0 16px;
-    }
-    .screen-arc-svg {
-        width: 100%;
-        max-height: 40px;
-        overflow: visible;
-    }
-    .screen-label-text {
-        font-size: 11px;
-        letter-spacing: 6px;
-        font-weight: 800;
-        color: var(--primary);
-        text-transform: uppercase;
-        margin-top: 4px;
-    }
+{% block content %}
+<div class="auditorium-page">
+    <div class="screening-bar">
+        <div class="screening-title-block">
+            <a href="{{ url_for('customer.index', date=show_date) }}" class="back-link">← Back to Schedule</a>
+            <h1>{{ show.movie }}</h1>
+            <div class="screening-meta-line">
+                <span>{{ show.screen }}</span>
+                <span>&bull;</span>
+                <span>{{ show_date }}</span>
+                <span>&bull;</span>
+                <strong>{{ show.time }}</strong>
+                <span>&bull;</span>
+                <span>Rs. {{ "%.0f"|format(show.price) }} / seat</span>
+                <span>&bull;</span>
+                <span id="open-seat-count">Checking hall...</span>
+            </div>
+        </div>
 
-    /* Color Legend */
-    .seat-legend {
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        gap: 22px;
-        margin-bottom: 20px;
-        font-size: 0.85rem;
-        color: var(--text-muted);
-    }
-    .legend-item {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-    }
-    .legend-badge {
-        width: 20px;
-        height: 20px;
-        border-radius: 6px;
-    }
-
-    /* Centered Viewport & Matrix Canvas */
-    .auditorium-viewport {
-        width: 100%;
-        overflow-x: auto;
-        overflow-y: hidden;
-        -webkit-overflow-scrolling: touch;
-        padding: 24px 10px 30px 10px;
-        text-align: center;
-        border: 1px solid var(--card-border);
-        border-radius: var(--radius-sm);
-        background: rgba(0, 0, 0, 0.25);
-    }
-
-    #pvr-stage {
-        display: inline-block;
-        margin: 0 auto;
-        text-align: center;
-        transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
-        transform-origin: top center;
-    }
-
-    /* Tier Headers */
-    .tier-header {
-        font-size: 0.75rem;
-        font-weight: 700;
-        color: var(--text-muted);
-        text-transform: uppercase;
-        letter-spacing: 1.5px;
-        margin: 16px 0 10px 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 12px;
-    }
-    .tier-header::before, .tier-header::after {
-        content: "";
-        height: 1px;
-        background: var(--card-border);
-        width: 70px;
-    }
-
-    /* Rows, Blocks and Aisles */
-    .pvr-row {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        margin-bottom: 5px;
-        white-space: nowrap;
-    }
-    .row-letter {
-        width: 20px;
-        font-size: 11px;
-        font-weight: 700;
-        color: var(--text-muted);
-        text-align: center;
-    }
-
-    .seat-block {
-        display: flex;
-        gap: 4px;
-    }
-    .aisle-gap {
-        width: 28px;
-    }
-    .walkway-tier-gap {
-        height: 24px;
-    }
-
-    /* Seat Styling */
-    .seat-pill {
-        width: 24px;
-        height: 24px;
-        border-radius: 6px;
-        font-size: 10px;
-        font-weight: 700;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        user-select: none;
-        transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
-        box-sizing: border-box;
-    }
-
-    /* Available = Neon Green */
-    .seat-pill.available {
-        background: #00e676;
-        color: #000000;
-        cursor: pointer;
-    }
-    .seat-pill.available:hover {
-        transform: scale(1.18);
-        box-shadow: 0 0 10px rgba(0, 230, 118, 0.6);
-        z-index: 2;
-    }
-
-    /* Selected = Cinema Gold */
-    .seat-pill.selected {
-        background: #ffcc00 !important;
-        color: #000000 !important;
-        font-weight: 800;
-        box-shadow: 0 0 12px #ffcc00;
-        transform: scale(1.12);
-    }
-
-    /* Occupied = Muted Gray/Charcoal */
-    .seat-pill.occupied {
-        background: #374151;
-        color: #9ca3af;
-        cursor: not-allowed;
-        opacity: 0.5;
-    }
-
-    /* Sticky Floating Zoom Toolbar */
-    .zoom-toolbar {
-        position: sticky;
-        bottom: 16px;
-        z-index: 99;
-        display: inline-flex;
-        align-items: center;
-        gap: 12px;
-        background: rgba(19, 18, 39, 0.92);
-        backdrop-filter: blur(12px);
-        padding: 6px 16px;
-        border-radius: 50px;
-        border: 1px solid var(--card-border);
-        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-        margin: 16px auto 10px auto;
-    }
-    body.light-mode .zoom-toolbar {
-        background: rgba(255, 255, 255, 0.92);
-    }
-</style>
-
-<div class="card" style="padding-left: 8px; padding-right: 8px;">
-    <!-- Show Meta Details -->
-    <div style="text-align: center; margin-bottom: 12px;">
-        <h2 style="color: var(--primary); font-size: 1.55rem; margin-bottom: 3px;">{{ show.movie }}</h2>
-        <p style="color: var(--text-muted); font-size: 0.85rem;">
-            {{ show.screen }} &bull; {{ show_date }} &bull; 🕒 {{ show.time }} &bull; <strong>Rs. {{ show.price }}</strong>
-        </p>
+        <span class="demo-pill">{{ hold_minutes }}-Min Atomic Hold</span>
     </div>
 
-    <!-- PVR Curved Screen Arc -->
-    <div class="screen-arc-container">
-        <svg class="screen-arc-svg" viewBox="0 0 500 40" preserveAspectRatio="none">
-            <path d="M 12 35 Q 250 5 488 35" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" style="stroke: var(--primary);" />
-        </svg>
-        <div class="screen-label-text">SCREEN</div>
-    </div>
+    <div class="auditorium-controls">
+        <div class="quick-pick-group">
+            <span class="quick-label">Quick Pick</span>
+            <button type="button" class="chip-btn" id="pick-1" onclick="autoPickSeats(1)">Best 1</button>
+            <button type="button" class="chip-btn" id="pick-2" onclick="autoPickSeats(2)">Best 2</button>
+            <button type="button" class="chip-btn" id="pick-4" onclick="autoPickSeats(4)">Best 4</button>
+            <button type="button" class="chip-btn" id="clear-seats-btn" onclick="clearAllSeats()">Clear</button>
+        </div>
 
-    <!-- Color Legend -->
-    <div class="seat-legend">
-        <div class="legend-item">
-            <div class="legend-badge" style="background: #00e676;"></div>
-            <span>Available</span>
-        </div>
-        <div class="legend-item">
-            <div class="legend-badge" style="background: #ffcc00;"></div>
-            <span>Selected</span>
-        </div>
-        <div class="legend-item">
-            <div class="legend-badge" style="background: #374151;"></div>
-            <span>Occupied</span>
+        <div class="seat-legend" aria-label="Seat legend">
+            <div class="legend-item"><span class="legend-swatch avail"></span><span>Available</span></div>
+            <div class="legend-item"><span class="legend-swatch prime"></span><span>Prime Center</span></div>
+            <div class="legend-item"><span class="legend-swatch sel"></span><span>Selected</span></div>
+            <div class="legend-item"><span class="legend-swatch occ"></span><span>Reserved</span></div>
         </div>
     </div>
 
@@ -227,125 +63,153 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="show_id" id="show_id_input" value="{{ show_id }}">
 
-        <div class="auditorium-viewport" id="viewport">
-            <div id="pvr-stage">
-
-                <!-- ================= UPPER TIER: ELITE (Rows O to H) ================= -->
-                <div class="tier-header">ELITE &bull; Rs. {{ show.price }}</div>
-
-                <!-- Row O -->
-                <div class="pvr-row">
-                    <span class="row-letter">O</span>
-                    <div class="seat-block">{% for c in range(1, 10) %}{{ render_pvr_seat("O", c) }}{% endfor %}</div>
-                    <div class="aisle-gap"></div>
-                    <div class="seat-block">{% for c in range(10, 21) %}{{ render_pvr_seat("O", c) }}{% endfor %}</div>
-                    <div class="aisle-gap"></div>
-                    <div class="seat-block">{% for c in range(21, 30) %}{{ render_pvr_seat("O", c) }}{% endfor %}</div>
-                    <span class="row-letter">O</span>
+        <div class="auditorium-chamber">
+            <div class="screen-wrap">
+                <div class="screen-beam">
+                    <svg viewBox="0 0 680 48" preserveAspectRatio="none" aria-hidden="true">
+                        <defs>
+                            <linearGradient id="screenGlow" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="#f4f1ea" stop-opacity="0.28"/>
+                                <stop offset="100%" stop-color="#f4f1ea" stop-opacity="0"/>
+                            </linearGradient>
+                            <linearGradient id="screenEdge" x1="0" y1="0" x2="1" y2="0">
+                                <stop offset="0%" stop-color="#d4a853" stop-opacity="0.15"/>
+                                <stop offset="50%" stop-color="#f4f1ea" stop-opacity="0.95"/>
+                                <stop offset="100%" stop-color="#d4a853" stop-opacity="0.15"/>
+                            </linearGradient>
+                        </defs>
+                        <path d="M 24 14 Q 340 -6 656 14 L 680 48 L 0 48 Z" fill="url(#screenGlow)"/>
+                        <path d="M 24 14 Q 340 -6 656 14" fill="none" stroke="url(#screenEdge)" stroke-width="3.5" stroke-linecap="round"/>
+                    </svg>
                 </div>
+                <div class="screen-caption">All Eyes Toward Screen</div>
+            </div>
 
-                <!-- Rows N, M, L, K, J, I, H -->
-                {% set upper_rows = ['N', 'M', 'L', 'K', 'J', 'I', 'H'] %}
-                {% for r_char in upper_rows %}
-                <div class="pvr-row">
-                    <span class="row-letter">{{ r_char }}</span>
-                    <div class="seat-block">{% for c in range(1, 11) %}{{ render_pvr_seat(r_char, c) }}{% endfor %}</div>
-                    <div class="aisle-gap"></div>
-                    <div class="seat-block">{% for c in range(11, 22) %}{{ render_pvr_seat(r_char, c) }}{% endfor %}</div>
-                    <div class="aisle-gap"></div>
-                    <div class="seat-block">{% for c in range(22, 32) %}{{ render_pvr_seat(r_char, c) }}{% endfor %}</div>
-                    <span class="row-letter">{{ r_char }}</span>
-                </div>
-                {% endfor %}
+            <div class="auditorium-viewport" id="viewport">
+                <div id="pvr-stage">
 
-                <!-- WALKWAY AISLE BETWEEN TIERS -->
-                <div class="walkway-tier-gap"></div>
+                    <!-- ELITE TIER (Rows O to H) -->
+                    <div class="tier-divider">Elite Tier &bull; Rs. {{ "%.0f"|format(show.price) }}</div>
 
-                <!-- ================= LOWER TIER: CLASSIC (Rows G to A) ================= -->
-                <div class="tier-header">CLASSIC &bull; Rs. {{ show.price }}</div>
-
-                <!-- Rows G, F, E: Inset Wing Layout -->
-                {% set middle_rows = ['G', 'F', 'E'] %}
-                {% for r_char in middle_rows %}
-                <div class="pvr-row">
-                    <span class="row-letter">{{ r_char }}</span>
-                    <div class="seat-block" style="margin-left: 70px;">
-                        {% for c in range(1, 7) %}{{ render_pvr_seat(r_char, c) }}{% endfor %}
+                    <!-- Row O (29 seats) -->
+                    <div class="pvr-row" data-row-row="O">
+                        <span class="row-letter">O</span>
+                        <div class="seat-block">{% for c in range(1, 10) %}{{ render_pvr_seat("O", c, "Elite") }}{% endfor %}</div>
+                        <div class="aisle-gap"></div>
+                        <div class="seat-block">{% for c in range(10, 21) %}{{ render_pvr_seat("O", c, "Elite") }}{% endfor %}</div>
+                        <div class="aisle-gap"></div>
+                        <div class="seat-block">{% for c in range(21, 30) %}{{ render_pvr_seat("O", c, "Elite") }}{% endfor %}</div>
+                        <span class="row-letter">O</span>
                     </div>
-                    <div class="aisle-gap"></div>
-                    <div class="seat-block">
-                        {% for c in range(7, 18) %}{{ render_pvr_seat(r_char, c) }}{% endfor %}
-                    </div>
-                    <div class="aisle-gap"></div>
-                    <div class="seat-block" style="margin-right: 70px;">
-                        {% for c in range(18, 24) %}{{ render_pvr_seat(r_char, c) }}{% endfor %}
-                    </div>
-                    <span class="row-letter">{{ r_char }}</span>
-                </div>
-                {% endfor %}
 
-                <!-- Rows D, C, B -->
-                {% set lower_rows = ['D', 'C', 'B'] %}
-                {% for r_char in lower_rows %}
-                <div class="pvr-row">
-                    <span class="row-letter">{{ r_char }}</span>
-                    <div class="seat-block">{% for c in range(1, 11) %}{{ render_pvr_seat(r_char, c) }}{% endfor %}</div>
-                    <div class="aisle-gap"></div>
-                    <div class="seat-block">{% for c in range(11, 22) %}{{ render_pvr_seat(r_char, c) }}{% endfor %}</div>
-                    <div class="aisle-gap"></div>
-                    <div class="seat-block">{% for c in range(22, 32) %}{{ render_pvr_seat(r_char, c) }}{% endfor %}</div>
-                    <span class="row-letter">{{ r_char }}</span>
-                </div>
-                {% endfor %}
-
-                <!-- Row A: Wide Continuous 34-seat span -->
-                <div class="pvr-row">
-                    <span class="row-letter">A</span>
-                    <div class="seat-block">
-                        {% for c in range(1, 35) %}
-                            {{ render_pvr_seat("A", c) }}
-                        {% endfor %}
+                    {% set upper_rows = ['N', 'M', 'L', 'K', 'J', 'I', 'H'] %}
+                    {% set prime_rows = ['L', 'K', 'J', 'I'] %}
+                    {% for r_char in upper_rows %}
+                    {% if r_char == 'L' %}
+                        <div class="tier-divider prime">Prime Center Sightline &bull; Rows L–I</div>
+                    {% endif %}
+                    <div class="pvr-row {% if r_char in prime_rows %}is-prime{% endif %}" data-row-row="{{ r_char }}">
+                        <span class="row-letter">{{ r_char }}</span>
+                        <div class="seat-block">{% for c in range(1, 11) %}{{ render_pvr_seat(r_char, c, "Prime Center" if r_char in prime_rows else "Elite") }}{% endfor %}</div>
+                        <div class="aisle-gap"></div>
+                        <div class="seat-block">{% for c in range(11, 22) %}{{ render_pvr_seat(r_char, c, "Prime Center" if r_char in prime_rows else "Elite") }}{% endfor %}</div>
+                        <div class="aisle-gap"></div>
+                        <div class="seat-block">{% for c in range(22, 32) %}{{ render_pvr_seat(r_char, c, "Prime Center" if r_char in prime_rows else "Elite") }}{% endfor %}</div>
+                        <span class="row-letter">{{ r_char }}</span>
                     </div>
-                    <span class="row-letter">A</span>
-                </div>
+                    {% endfor %}
 
+                    <div class="walkway-tier-gap"></div>
+
+                    <!-- CLASSIC TIER (Rows G to A) -->
+                    <div class="tier-divider">Classic Tier &bull; Rs. {{ "%.0f"|format(show.price) }}</div>
+
+                    {% set middle_rows = ['G', 'F', 'E'] %}
+                    {% for r_char in middle_rows %}
+                    <div class="pvr-row" data-row-row="{{ r_char }}">
+                        <span class="row-letter">{{ r_char }}</span>
+                        <div class="seat-block" style="margin-left: 72px;">
+                            {% for c in range(1, 7) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}
+                        </div>
+                        <div class="aisle-gap"></div>
+                        <div class="seat-block">
+                            {% for c in range(7, 18) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}
+                        </div>
+                        <div class="aisle-gap"></div>
+                        <div class="seat-block" style="margin-right: 72px;">
+                            {% for c in range(18, 24) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}
+                        </div>
+                        <span class="row-letter">{{ r_char }}</span>
+                    </div>
+                    {% endfor %}
+
+                    {% set lower_rows = ['D', 'C', 'B'] %}
+                    {% for r_char in lower_rows %}
+                    <div class="pvr-row" data-row-row="{{ r_char }}">
+                        <span class="row-letter">{{ r_char }}</span>
+                        <div class="seat-block">{% for c in range(1, 11) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}</div>
+                        <div class="aisle-gap"></div>
+                        <div class="seat-block">{% for c in range(11, 22) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}</div>
+                        <div class="aisle-gap"></div>
+                        <div class="seat-block">{% for c in range(22, 32) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}</div>
+                        <span class="row-letter">{{ r_char }}</span>
+                    </div>
+                    {% endfor %}
+
+                    <!-- Row A (34 seats) -->
+                    <div class="pvr-row" data-row-row="A">
+                        <span class="row-letter">A</span>
+                        <div class="seat-block">
+                            {% for c in range(1, 35) %}{{ render_pvr_seat("A", c, "Classic Front") }}{% endfor %}
+                        </div>
+                        <span class="row-letter">A</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="zoom-bar">
+                <button type="button" class="chip-btn" onclick="applyZoom(-0.10)" aria-label="Zoom out">−</button>
+                <span id="zoom-percentage" class="mono" style="font-size: 0.74rem; color: var(--ink-muted); width: 44px; text-align: center;">88%</span>
+                <button type="button" class="chip-btn" onclick="applyZoom(0.10)" aria-label="Zoom in">+</button>
+                <button type="button" class="chip-btn" onclick="fitToWidth()">Fit</button>
+                <button type="button" class="chip-btn" onclick="resetToCenter()">Center</button>
             </div>
         </div>
 
-        <!-- Sticky Floating Zoom Toolbar -->
-        <div style="text-align: center;">
-            <div class="zoom-toolbar">
-                <button type="button" class="btn btn-outline" onclick="applyZoom(-0.10)" style="padding: 4px 10px; border-radius: 50px;">−</button>
-                <span id="zoom-percentage" style="font-size: 0.8rem; font-weight: 700; width: 44px; display: inline-block;">100%</span>
-                <button type="button" class="btn btn-outline" onclick="applyZoom(0.10)" style="padding: 4px 10px; border-radius: 50px;">+</button>
-                <button type="button" class="btn btn-outline" onclick="resetToCenter()" style="padding: 4px 12px; font-size: 0.75rem; border-radius: 50px;">Center</button>
-            </div>
-        </div>
-
-        <!-- Checkout Card -->
-        <div style="max-width: 440px; margin: 20px auto 0; padding: 20px; background: rgba(0,0,0,0.3); border-radius: var(--radius-lg); border: 1px solid var(--card-border);">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-                <div>
-                    <span style="font-size: 0.8rem; color: var(--text-muted);">Selected Seats</span>
-                    <h4 id="seat-list-summary" style="color: var(--primary); margin-top: 2px;">None</h4>
-                </div>
-                <div style="text-align: right;">
-                    <span style="font-size: 0.8rem; color: var(--text-muted);">Estimated Total</span>
-                    <h3 style="color: var(--primary); margin-top: 2px;">Rs. <span id="running-total">0</span></h3>
+        <!-- Floating Checkout Dock -->
+        <div class="checkout-dock" role="region" aria-label="Selected seats summary">
+            <div class="dock-seats">
+                <span class="dock-label">Selected Seats (<span id="selected-count">0</span> / 10)</span>
+                <div class="dock-chips" id="seat-list-summary">
+                    <span class="dock-empty">Tap seats on the map or use Quick Pick</span>
                 </div>
             </div>
 
-            <button type="submit" id="submit-btn" class="btn" style="width: 100%; padding: 12px; font-size: 1rem;">
-                Proceed to Food & Snacks →
-            </button>
+            <div class="dock-right">
+                <div class="dock-total">
+                    <span class="dock-label">Demo Total</span>
+                    <strong>Rs. <span id="running-total">0</span></strong>
+                </div>
+                <button type="submit" id="submit-btn" class="btn">Hold &amp; Continue →</button>
+            </div>
         </div>
     </form>
 </div>
 
+<div id="seat-tooltip" role="tooltip" aria-hidden="true">
+    <div class="tt-code" id="tt-code"></div>
+    <div class="tt-detail" id="tt-detail"></div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
 <script>
     const stage = document.getElementById('pvr-stage');
     const viewport = document.getElementById('viewport');
     const zoomText = document.getElementById('zoom-percentage');
+    const tooltip = document.getElementById('seat-tooltip');
+    const ttCode = document.getElementById('tt-code');
+    const ttDetail = document.getElementById('tt-detail');
     const maxSeats = 10;
     const seatPrice = {{ show.price }};
     const showId = {{ show_id }};
@@ -360,8 +224,15 @@
     }
 
     function applyZoom(delta) {
-        scale = Math.max(0.40, Math.min(1.3, scale + delta));
+        scale = Math.max(0.38, Math.min(1.3, scale + delta));
         updateZoomDisplay();
+    }
+
+    function fitToWidth() {
+        if (!stage.offsetWidth || !viewport.clientWidth) return;
+        scale = Math.max(0.38, Math.min(1.0, (viewport.clientWidth - 20) / stage.offsetWidth));
+        updateZoomDisplay();
+        viewport.scrollTo({ left: 0, behavior: 'smooth' });
     }
 
     function resetToCenter() {
@@ -377,44 +248,151 @@
         setTimeout(() => {
             viewport.scrollLeft = Math.max(0, (stage.offsetWidth - viewport.clientWidth) / 2);
         }, 60);
+        updateOpenSeatCounter();
         updateSelectionSummary();
     });
 
-    const checkboxes = document.querySelectorAll('.seat-checkbox');
+    const checkboxes = Array.from(document.querySelectorAll('.seat-checkbox'));
+    const allSeatPills = document.querySelectorAll('.seat-pill');
     const runningTotal = document.getElementById('running-total');
     const seatSummary = document.getElementById('seat-list-summary');
+    const selectedCount = document.getElementById('selected-count');
+
+    function updateOpenSeatCounter() {
+        const total = allSeatPills.length;
+        const open = checkboxes.length;
+        const el = document.getElementById('open-seat-count');
+        if (el) el.textContent = `${open} / ${total} open`;
+    }
 
     checkboxes.forEach(cb => {
         cb.addEventListener('change', function() {
-            const checkedBoxes = Array.from(document.querySelectorAll('.seat-checkbox:checked'));
-            
+            const checkedBoxes = checkboxes.filter(c => c.checked);
             if (checkedBoxes.length > maxSeats) {
                 this.checked = false;
                 alert(`You can select a maximum of ${maxSeats} seats.`);
                 return;
             }
-
             const pill = this.nextElementSibling;
-            if (this.checked) {
-                pill.classList.add('selected');
-            } else {
-                pill.classList.remove('selected');
-            }
-
+            pill.classList.toggle('selected', this.checked);
             updateSelectionSummary();
         });
     });
 
+    // Hover tooltip for sculpted armchairs
+    document.querySelectorAll('.seat-pill.available').forEach(pill => {
+        pill.addEventListener('mouseenter', () => {
+            const code = pill.getAttribute('data-seat');
+            const tier = pill.getAttribute('data-tier') || 'Standard';
+            const rect = pill.getBoundingClientRect();
+            ttCode.textContent = `${code} • ${tier}`;
+            ttDetail.textContent = `Rs. ${seatPrice.toLocaleString('en-IN')}`;
+            tooltip.style.left = `${rect.left + rect.width / 2}px`;
+            tooltip.style.top = `${rect.top}px`;
+            tooltip.classList.add('visible');
+        });
+        pill.addEventListener('mouseleave', () => tooltip.classList.remove('visible'));
+    });
+
+    viewport.addEventListener('scroll', () => tooltip.classList.remove('visible'), { passive: true });
+
+    function clearAllSeats() {
+        checkboxes.forEach(cb => {
+            cb.checked = false;
+            cb.nextElementSibling.classList.remove('selected');
+        });
+        updateSelectionSummary();
+    }
+
+    function autoPickSeats(count) {
+        const preferredRows = ['J', 'K', 'I', 'L', 'H', 'M', 'G', 'F', 'N', 'D', 'E', 'C', 'B', 'O', 'A'];
+        const byRow = {};
+        checkboxes.forEach(cb => {
+            const r = cb.getAttribute('data-row');
+            const c = parseInt(cb.getAttribute('data-col'), 10);
+            if (!byRow[r]) byRow[r] = [];
+            byRow[r].push({ cb, col: c });
+        });
+
+        let bestGroup = null;
+        let bestScore = Infinity;
+
+        for (let rIdx = 0; rIdx < preferredRows.length; rIdx++) {
+            const row = preferredRows[rIdx];
+            const items = (byRow[row] || []).sort((a, b) => a.col - b.col);
+            for (let i = 0; i <= items.length - count; i++) {
+                let contiguous = true;
+                for (let k = 1; k < count; k++) {
+                    if (items[i + k].col !== items[i + k - 1].col + 1) {
+                        contiguous = false;
+                        break;
+                    }
+                }
+                if (!contiguous) continue;
+                const rowCenter = row === 'A' ? 17.5 : (['G', 'F', 'E'].includes(row) ? 12 : 16);
+                const groupCenter = (items[i].col + items[i + count - 1].col) / 2;
+                const score = rIdx * 20 + Math.abs(groupCenter - rowCenter);
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestGroup = items.slice(i, i + count).map(x => x.cb);
+                }
+            }
+            if (bestGroup && rIdx <= 3) break;
+        }
+
+        if (!bestGroup) {
+            alert(`Could not find ${count} adjacent available seats. Try selecting manually.`);
+            return;
+        }
+
+        clearAllSeats();
+        bestGroup.forEach(cb => {
+            cb.checked = true;
+            cb.nextElementSibling.classList.add('selected');
+        });
+        updateSelectionSummary();
+        bestGroup[0].nextElementSibling.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+    }
+
+    function deselectSeat(code) {
+        const target = checkboxes.find(c => c.value === code);
+        if (target) {
+            target.checked = false;
+            target.nextElementSibling.classList.remove('selected');
+            updateSelectionSummary();
+        }
+    }
+
     function updateSelectionSummary() {
-        const currentSelected = Array.from(document.querySelectorAll('.seat-checkbox:checked')).map(c => c.value);
-        runningTotal.textContent = (currentSelected.length * seatPrice).toLocaleString('en-IN');
-        seatSummary.textContent = currentSelected.length > 0 ? currentSelected.join(', ') : 'None';
+        const selected = checkboxes.filter(c => c.checked).map(c => c.value);
+        selectedCount.textContent = selected.length;
+        runningTotal.textContent = (selected.length * seatPrice).toLocaleString('en-IN');
+
+        seatSummary.textContent = '';
+        if (selected.length === 0) {
+            const span = document.createElement('span');
+            span.className = 'dock-empty';
+            span.textContent = 'Tap seats on the map or use Quick Pick';
+            seatSummary.appendChild(span);
+            return;
+        }
+        selected.forEach(code => {
+            const chip = document.createElement('span');
+            chip.className = 'seat-chip';
+            chip.appendChild(document.createTextNode(code + ' '));
+            const rm = document.createElement('button');
+            rm.type = 'button';
+            rm.setAttribute('aria-label', `Remove seat ${code}`);
+            rm.textContent = '×';
+            rm.addEventListener('click', () => deselectSeat(code));
+            chip.appendChild(rm);
+            seatSummary.appendChild(chip);
+        });
     }
 
     async function handleSeatLock(e) {
         e.preventDefault();
-        const selected = Array.from(document.querySelectorAll('.seat-checkbox:checked')).map(c => c.value);
-        
+        const selected = checkboxes.filter(c => c.checked).map(c => c.value);
         if (selected.length === 0) {
             alert("Please select at least one seat to proceed.");
             return false;
@@ -422,10 +400,9 @@
 
         const btn = document.getElementById('submit-btn');
         btn.disabled = true;
-        btn.textContent = "Holding your seats...";
+        btn.textContent = "Locking seats...";
 
         try {
-            // Lock seats in Supabase for 7 minutes
             const res = await fetch("/api/lock-seats", {
                 method: "POST",
                 headers: {
@@ -445,7 +422,7 @@
             } else {
                 alert(data.message || "Failed to hold seats. Please refresh and try again.");
                 btn.disabled = false;
-                btn.textContent = "Proceed to Food & Snacks →";
+                btn.textContent = "Hold & Continue →";
                 if (res.status === 409) {
                     location.reload();
                 }
@@ -454,7 +431,7 @@
             console.error(err);
             alert("Network error while locking your seats. Please check your connection and try again.");
             btn.disabled = false;
-            btn.textContent = "Proceed to Food & Snacks →";
+            btn.textContent = "Hold & Continue →";
         }
         return false;
     }

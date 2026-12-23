@@ -1,119 +1,143 @@
 {% extends "base.html" %}
-{% block title %}TJP Cinema — Now Showing{% endblock %}
-
-{% block extra_head %}
-<style>
-    .date-strip {
-        display: flex;
-        justify-content: center;
-        flex-wrap: wrap;
-        gap: 10px;
-        margin: 0 auto 32px;
-        max-width: 960px;
-    }
-    .date-pill {
-        background: rgba(18, 24, 38, 0.65);
-        border: 1px solid var(--border-glass);
-        color: var(--text-muted);
-        text-decoration: none;
-        padding: 10px 16px;
-        border-radius: 14px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        min-width: 92px;
-        transition: all 0.2s ease;
-    }
-    .date-pill strong { font-size: 0.86rem; color: #fff; }
-    .date-pill span { font-size: 0.72rem; margin-top: 2px; }
-    .date-pill:hover { border-color: rgba(245, 158, 11, 0.45); transform: translateY(-2px); }
-    .date-pill.active {
-        background: rgba(245, 158, 11, 0.16);
-        border-color: var(--primary);
-        box-shadow: 0 0 18px rgba(245, 158, 11, 0.22);
-    }
-    .date-pill.active strong, .date-pill.active span { color: var(--primary); }
-    .time-btn.started {
-        opacity: 0.38;
-        cursor: not-allowed;
-        text-decoration: line-through;
-        pointer-events: none;
-    }
-</style>
-{% endblock %}
+{% block title %}Now Showing — TJP Cinema{% endblock %}
+{% block main_class %}full-bleed{% endblock %}
 
 {% block content %}
-<section class="hero">
-    <div class="hero-badge">
-        <span class="pulse-dot"></span>
-        <span>Demo Multiplex Experience</span>
-    </div>
-    <h1>Now Showing &amp; Pre-Bookings</h1>
-    <p>Ultra-contrast projection, Dolby Atmos immersion, and gourmet Pure-Veg concessions. <span style="color: var(--primary);">Demo mode — no payment charged.</span></p>
-    <div class="spec-strip">
-        <span>&bull; IMAX with Laser</span>
-        <span>&bull; Pure-Veg Dining</span>
-        <span>&bull; 7-Min Seat Hold</span>
-    </div>
-</section>
+{% set featured = movies[0] if movies else None %}
 
-<nav class="date-strip" aria-label="Select booking date">
-    {% for d in booking_dates %}
-        <a href="{{ url_for('customer.index', date=d.iso) }}"
-           class="date-pill {% if d.iso == selected_date %}active{% endif %}">
-            <strong>{{ d.label }}</strong>
-            <span>{{ d.sub }}</span>
-        </a>
-    {% endfor %}
-</nav>
-
-<div class="movie-grid">
-    {% for movie in movies %}
-        <div class="movie-card">
-            <div class="poster-wrapper">
-                <img src="{{ movie.poster_url }}" alt="{{ movie.title }}" class="poster-img" loading="lazy">
-                {% if movie.trailer_url %}
-                <button type="button"
-                        class="poster-play-btn"
-                        data-title="{{ movie.title }}"
-                        data-trailer="{{ movie.trailer_url }}"
-                        onclick="openTrailer(this.dataset.title, this.dataset.trailer)">
-                    ▶ Watch Trailer
-                </button>
+{% if featured %}
+<section class="spotlight-hero" aria-label="Featured screening">
+    <div class="spotlight-backdrop" style="background-image: url('{{ featured.poster_url }}');"></div>
+    <div class="spotlight-scrim"></div>
+    <div class="spotlight-inner">
+        <div>
+            <div class="spotlight-meta">
+                <span>Featured Screening</span>
+                <span class="sep">&bull;</span>
+                <span>{{ featured.screen }}</span>
+                <span class="sep">&bull;</span>
+                <span>Rs. {{ "%.0f"|format(featured.price) }}</span>
+            </div>
+            <h1 class="spotlight-title">{{ featured.title }}</h1>
+            <p class="spotlight-desc">
+                Experience laser projection, calibrated Dolby Atmos acoustics, and reserved armchair seating with a live 7-minute hold. Demo mode — no payment charged.
+            </p>
+            <div class="spotlight-actions">
+                {% set ns = namespace(next_slot=None) %}
+                {% for time in featured.times %}
+                    {% if ns.next_slot is none and (featured.id ~ '|' ~ time) not in started_show_keys %}
+                        {% set ns.next_slot = time %}
+                    {% endif %}
+                {% endfor %}
+                {% if ns.next_slot %}
+                    <a id="hero-book-btn" href="{{ url_for('customer.select_seats', movie_id=featured.id, time=ns.next_slot, date=selected_date) }}" class="btn">
+                        Reserve {{ ns.next_slot }} →
+                    </a>
+                {% else %}
+                    <a href="#now-showing" class="btn">Explore Showtimes ↓</a>
+                {% endif %}
+                {% if featured.trailer_url %}
+                    <button type="button" class="btn btn-outline"
+                            data-title="{{ featured.title }}"
+                            data-trailer="{{ featured.trailer_url }}"
+                            onclick="openTrailer(this.dataset.title, this.dataset.trailer)">
+                        ▶ Watch Trailer
+                    </button>
                 {% endif %}
             </div>
-            <div class="movie-body">
-                <div>
-                    <h2 class="movie-title">{{ movie.title }}</h2>
-                    <p class="screen-info">{{ movie.screen }} &bull; <strong style="color: var(--primary);">Rs. {{ "%.0f"|format(movie.price) }}</strong></p>
+        </div>
+
+        <div class="spotlight-poster-frame">
+            <img src="{{ featured.poster_url }}" alt="{{ featured.title }} poster">
+        </div>
+    </div>
+</section>
+{% endif %}
+
+<div class="home-content" id="now-showing">
+    <div class="date-rail-header">
+        <div>
+            <span class="eyebrow">Schedule &amp; Pre-Booking</span>
+            <h2 class="section-heading">Select a Screening</h2>
+        </div>
+
+        <nav class="date-rail" aria-label="Select booking date">
+            {% for d in booking_dates %}
+                <a href="{{ url_for('customer.index', date=d.iso) }}#now-showing"
+                   class="date-tab {% if d.iso == selected_date %}active{% endif %}">
+                    <strong>{{ d.label }}</strong>
+                    <span>{{ d.sub }}</span>
+                </a>
+            {% endfor %}
+        </nav>
+    </div>
+
+    <div class="film-grid">
+        {% for movie in movies %}
+            <article class="film-card">
+                <div class="film-poster-box">
+                    <img src="{{ movie.poster_url }}" alt="{{ movie.title }}" class="film-poster-img" loading="lazy">
+                    <div class="film-poster-overlay">
+                        <span class="film-price-tag">Rs. {{ "%.0f"|format(movie.price) }}</span>
+                        {% if movie.trailer_url %}
+                            <button type="button"
+                                    class="film-play-btn"
+                                    aria-label="Play trailer for {{ movie.title }}"
+                                    data-title="{{ movie.title }}"
+                                    data-trailer="{{ movie.trailer_url }}"
+                                    onclick="openTrailer(this.dataset.title, this.dataset.trailer)">
+                                ▶
+                            </button>
+                        {% endif %}
+                    </div>
                 </div>
-                <div>
-                    <span class="showtime-label">Select Showtime ({{ selected_date }})</span>
-                    <div class="showtime-grid">
+
+                <div class="film-info">
+                    <h3 class="film-title">{{ movie.title }}</h3>
+                    <span class="film-screen">{{ movie.screen }}</span>
+                    <div class="showtime-row" role="group" aria-label="Showtimes for {{ movie.title }}">
                         {% for time in movie.times %}
                             {% set is_started = (movie.id ~ '|' ~ time) in started_show_keys %}
                             {% if is_started %}
-                                <span class="time-btn started" title="Show already started" aria-disabled="true">{{ time }}</span>
+                                <span class="slot-btn started" title="Show already started" aria-disabled="true">{{ time }}</span>
                             {% else %}
-                                <a href="{{ url_for('customer.select_seats', movie_id=movie.id, time=time, date=selected_date) }}" class="time-btn">
+                                <a href="{{ url_for('customer.select_seats', movie_id=movie.id, time=time, date=selected_date) }}" class="slot-btn">
                                     {{ time }}
                                 </a>
                             {% endif %}
                         {% endfor %}
                     </div>
                 </div>
-            </div>
+            </article>
+        {% endfor %}
+    </div>
+
+    <section class="experience-strip" aria-label="Cinema highlights">
+        <div class="exp-item">
+            <span class="exp-num">01</span>
+            <h3>Curated Auditorium</h3>
+            <p>442 sculpted armchairs across Elite and Classic tiers with Prime Center acoustic sightlines.</p>
         </div>
-    {% endfor %}
+        <div class="exp-item">
+            <span class="exp-num">02</span>
+            <h3>Atomic 7-Minute Hold</h3>
+            <p>Selected seats lock instantly via real-time seat locking so two guests never share a seat.</p>
+        </div>
+        <div class="exp-item">
+            <span class="exp-num">03</span>
+            <h3>Pure-Veg Concessions</h3>
+            <p>Order freshly popped gourmet popcorn, nachos, and cold coffee directly with your digital pass.</p>
+        </div>
+    </section>
 </div>
 
 <div class="trailer-backdrop" id="trailerModal" onclick="closeOnBackdrop(event)">
-    <div class="trailer-card">
-        <div class="trailer-header">
-            <span class="trailer-title" id="modalMovieTitle">Official Trailer</span>
-            <button type="button" class="close-btn" onclick="closeTrailer()" aria-label="Close trailer">✕</button>
+    <div class="trailer-frame-card">
+        <div class="trailer-bar">
+            <span class="trailer-bar-title" id="modalMovieTitle">Official Trailer</span>
+            <button type="button" class="modal-close" onclick="closeTrailer()" aria-label="Close trailer">✕</button>
         </div>
-        <div class="trailer-frame-box">
+        <div class="trailer-embed-wrap">
             <iframe id="trailerFrame" src="" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
         </div>
     </div>
@@ -123,7 +147,7 @@
 {% block extra_scripts %}
 <script>
     function openTrailer(title, url) {
-        document.getElementById("modalMovieTitle").textContent = title + " — Official Trailer";
+        document.getElementById("modalMovieTitle").textContent = title + " — Trailer";
         let embedUrl = String(url || "");
         if (embedUrl.includes("watch?v=")) {
             embedUrl = embedUrl.replace("watch?v=", "embed/");
