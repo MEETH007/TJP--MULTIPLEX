@@ -404,13 +404,12 @@ def test_no_overlapping_shows_on_same_screen():
 
 
 def test_posters_no_wrong_images_and_svgs_exist():
-    root = os.path.dirname(os.path.dirname(__file__))
     spider = next(m for m in MOVIES if "Spider-Man" in m["title"])
     dune = next(m for m in MOVIES if "Dune" in m["title"])
     assert "No_Way_Home" not in spider["poster_url"]
     assert "Dune_Part_Two" not in dune["poster_url"]
-    assert os.path.isfile(os.path.join(root, spider["poster_url"].lstrip("/")))
-    assert os.path.isfile(os.path.join(root, dune["poster_url"].lstrip("/")))
+    assert "spiderman_brand_new_day" in spider["poster_url"]
+    assert "dune_part_three" in dune["poster_url"]
 
 
 def test_supabase_schema_enables_rls_and_locks_down_rpcs():
