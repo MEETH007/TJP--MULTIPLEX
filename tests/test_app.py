@@ -1002,3 +1002,21 @@ def test_cancellation_cutoff_gate_rejection_and_report_excludes_cancelled(env):
     assert admin_cancel.status_code == 200
     assert b"has been cancelled" in admin_cancel.data
     assert next(b for b in db.tables["bookings"] if b["ticket_id"] == "TJP-AC000001")["status"] == "cancelled"
+
+
+def test_gemini_model_filter_excludes_deprecated_and_image_models():
+    from services.ai_service import DEFAULT_CANDIDATE_MODELS, _is_valid_chat_model
+
+    assert "gemini-3.5-flash-lite" in DEFAULT_CANDIDATE_MODELS
+    assert "gemini-3.8-flash" in DEFAULT_CANDIDATE_MODELS
+    assert "gemini-flash-latest" not in DEFAULT_CANDIDATE_MODELS
+    assert not any(m.startswith(("gemini-2.0", "gemini-2.5")) for m in DEFAULT_CANDIDATE_MODELS)
+
+    assert _is_valid_chat_model("gemini-3.8-flash") is True
+    assert _is_valid_chat_model("models/gemini-3.5-flash-lite") is True
+    assert _is_valid_chat_model("gemini-2.5-flash") is False
+    assert _is_valid_chat_model("gemini-2.5-pro") is False
+    assert _is_valid_chat_model("gemini-2.0-flash") is False
+    assert _is_valid_chat_model("gemini-2.5-flash-image") is False
+    assert _is_valid_chat_model("gemini-3.5-flash-image-preview") is False
+    assert _is_valid_chat_model("gemini-3.5-flash-tts") is False
