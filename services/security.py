@@ -5,6 +5,7 @@ import hmac
 import re
 import secrets
 from functools import wraps
+from urllib.parse import urlsplit
 from flask import abort, current_app, flash, jsonify, redirect, request, session, url_for
 
 TICKET_ID_RE = re.compile(r"^TJP-[A-F0-9]{8}$")
@@ -48,25 +49,50 @@ def csrf_protect_before_request():
     return None
 
 
-def get_ticket_signature(ticket_id, secret_key=None):
-    """Return the 16-hex HMAC-SHA256 signature for a ticket_id."""
+def _sign_with_purpose(ticket_id, purpose, secret_key=None):
+    """Return a domain-separated 16-hex HMAC-SHA256 signature."""
     tid = str(ticket_id).strip().upper()
     key = (secret_key if secret_key is not None else current_app.config["SECRET_KEY"]).encode("utf-8")
-    return hmac.new(key, tid.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+    payload = f"{purpose}:{tid}".encode("utf-8")
+    return hmac.new(key, payload, hashlib.sha256).hexdigest()[:16]
+
+
+def get_ticket_receipt_signature(ticket_id, secret_key=None):
+    """Return the HMAC-SHA256 ownership signature for /ticket/<ticket_id>?sig=..."""
+    return _sign_with_purpose(ticket_id, "receipt", secret_key=secret_key)
+
+
+def get_ticket_qr_signature(ticket_id, secret_key=None):
+    """Return the HMAC-SHA256 gate-scanner signature for QR pass payloads."""
+    return _sign_with_purpose(ticket_id, "qr", secret_key=secret_key)
+
+
+def get_ticket_signature(ticket_id, secret_key=None):
+    """Alias for receipt-link signature (distinct from QR pass signature)."""
+    return get_ticket_receipt_signature(ticket_id, secret_key=secret_key)
 
 
 def sign_ticket_id(ticket_id, secret_key=None):
-    """Create an HMAC-SHA256 signed QR payload: TJP-XXXXXXXX.<16-hex-sig>."""
+    """Create a QR-scoped HMAC-SHA256 payload: TJP-XXXXXXXX.<16-hex-qr-sig>."""
     tid = str(ticket_id).strip().upper()
-    return f"{tid}.{get_ticket_signature(tid, secret_key=secret_key)}"
+    return f"{tid}.{get_ticket_qr_signature(tid, secret_key=secret_key)}"
 
 
 def verify_ticket_receipt_signature(ticket_id, provided_sig, secret_key=None):
-    """Verify the ?sig=... ownership token for /ticket/<ticket_id>."""
+    """Verify the ?sig=... ownership token for /ticket/<ticket_id> (receipt domain only)."""
     sig = str(provided_sig or "").strip().lower()
     if not sig or len(sig) != 16:
         return False
-    expected = get_ticket_signature(ticket_id, secret_key=secret_key)
+    expected = get_ticket_receipt_signature(ticket_id, secret_key=secret_key)
+    return constant_time_equals(sig, expected)
+
+
+def verify_ticket_qr_signature(ticket_id, provided_sig, secret_key=None):
+    """Verify the QR payload signature scanned at /scan (qr domain only)."""
+    sig = str(provided_sig or "").strip().lower()
+    if not sig or len(sig) != 16:
+        return False
+    expected = get_ticket_qr_signature(ticket_id, secret_key=secret_key)
     return constant_time_equals(sig, expected)
 
 
@@ -74,7 +100,7 @@ def parse_and_verify_ticket_input(raw_value, secret_key=None):
     """Verify a scanned QR token or manual Ticket ID.
 
     Returns tuple (ticket_id, status_flag):
-      - (tid, "SIGNED_VALID")   : Valid HMAC-signed QR token.
+      - (tid, "SIGNED_VALID")   : Valid QR-scoped HMAC-signed token.
       - (tid, "SIGNED_INVALID") : Looks like a signed token, but signature is invalid/tampered.
       - (tid, "MANUAL")         : Plain TJP-XXXXXXXX ID entered manually at the gate.
       - (None, "INVALID_FORMAT"): Unrecognized format.
@@ -87,7 +113,7 @@ def parse_and_verify_ticket_input(raw_value, secret_key=None):
     signed_match = SIGNED_TOKEN_RE.match(upper_val)
     if signed_match:
         tid, provided_sig = signed_match.group(1), signed_match.group(2).lower()
-        if verify_ticket_receipt_signature(tid, provided_sig, secret_key=secret_key):
+        if verify_ticket_qr_signature(tid, provided_sig, secret_key=secret_key):
             return tid, "SIGNED_VALID"
         return tid, "SIGNED_INVALID"
 
@@ -109,11 +135,17 @@ def admin_required(view_fn):
 
 
 def is_safe_next_url(target):
-    """Allow only local relative redirect paths to prevent open redirects."""
+    """Allow only local relative redirect paths without control chars or external hosts."""
     if not target:
         return False
-    value = str(target).strip()
-    return value.startswith("/") and not value.startswith("//") and "\\" not in value
+    raw = str(target)
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return False
+    value = raw.strip()
+    if not value or not value.startswith("/") or value.startswith("//") or "\\" in value:
+        return False
+    parsed = urlsplit(value)
+    return not parsed.scheme and not parsed.netloc
 
 
 def login_required(view_fn):

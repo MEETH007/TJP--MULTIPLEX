@@ -28,6 +28,53 @@ VALID_SEATS = {
     f"{row}{num}" for row, cols in SEAT_ROW_LAYOUT.items() for num in cols
 }
 
+# Tier mapping matching the auditorium layout in templates/seats.html:
+#   Front (nearest screen): Rows O to H -> Classic
+#   Mid (center block):     Rows G to E -> Elite (Prime Center)
+#   Rear (last rows):       Rows D to A -> Elite
+CLASSIC_ROWS = frozenset({"O", "N", "M", "L", "K", "J", "I", "H"})
+PRIME_CENTER_ROWS = frozenset({"G", "F", "E"})
+ELITE_ROWS = frozenset({"G", "F", "E", "D", "C", "B", "A"})
+
+
+def get_seat_tier(seat_code):
+    """Return 'Elite' (mid/rear rows G-A) or 'Classic' (front rows O-H) for a seat code."""
+    code = str(seat_code or "").strip().upper()
+    row = "".join(ch for ch in code if ch.isalpha())
+    return "Classic" if row in CLASSIC_ROWS else "Elite"
+
+
+def get_movie_tier_prices(movie):
+    """Return (elite_price, classic_price) for a movie dict, working with or without DB tier columns."""
+    base_price = float(movie.get("price", 250.0))
+    if movie.get("elite_price") is not None and movie.get("classic_price") is not None:
+        return float(movie["elite_price"]), float(movie["classic_price"])
+
+    title_lower = str(movie.get("title") or movie.get("movie") or "").lower()
+    screen_lower = str(movie.get("screen") or "").lower()
+
+    if "imax" in title_lower or "imax" in screen_lower:
+        return 650.0, 450.0
+    if "encore" in title_lower:
+        return base_price, base_price
+    if "doomsday" in title_lower:
+        return 350.0, 200.0
+    if "brand new day" in title_lower or "spider-man" in title_lower:
+        return 300.0, 200.0
+    return base_price, base_price
+
+
+def get_seat_price(show, seat_code):
+    """Return server-side ticket price for a single seat in a show."""
+    elite_price, classic_price = get_movie_tier_prices(show)
+    return classic_price if get_seat_tier(seat_code) == "Classic" else elite_price
+
+
+def calculate_seats_ticket_total(show, seats):
+    """Compute exact server-side ticket total across mixed Classic/Elite seat selections."""
+    return round(sum(get_seat_price(show, s) for s in seats), 2)
+
+
 # Non-overlapping hall schedule (minimum 195-minute gap between starts on the same screen):
 #   Screen 1 (IMAX with Laser):  09:30, 12:45, 16:00, 19:30
 #   Screen 2 (Dolby Atmos 4K):   10:00, 13:15, 16:30, 19:45
@@ -38,6 +85,8 @@ MOVIES = [
         "title": "Odyssey (IMAX)",
         "screen": "Screen 1 • IMAX with Laser",
         "price": 650.0,
+        "elite_price": 650.0,
+        "classic_price": 450.0,
         "poster_url": "https://dx35vtwkllhj9.cloudfront.net/universalstudios/the-odyssey/images/regions/ca/onesheet.jpg",
         "trailer_url": "https://www.youtube-nocookie.com/embed/f_bKjZeJBBI",
         "times": ["09:30 AM", "04:00 PM"],
@@ -47,6 +96,8 @@ MOVIES = [
         "title": "Avengers Doomsday (Pre booking)",
         "screen": "Screen 2 • Dolby Atmos 4K",
         "price": 350.0,
+        "elite_price": 350.0,
+        "classic_price": 200.0,
         "poster_url": "https://images.weserv.nl/?url=www.impawards.com/2026/posters/avengers_doomsday_ver4.jpg",
         "trailer_url": "https://www.youtube-nocookie.com/embed/irVNGjRFZGk",
         "times": ["10:00 AM", "04:30 PM"],
@@ -56,6 +107,8 @@ MOVIES = [
         "title": "Spider-Man: BRAND NEW DAY",
         "screen": "Screen 3 • Prime 3D",
         "price": 300.0,
+        "elite_price": 300.0,
+        "classic_price": 200.0,
         "poster_url": "https://images.weserv.nl/?url=www.impawards.com/2026/posters/spiderman_brand_new_day.jpg",
         "trailer_url": "https://www.youtube-nocookie.com/embed/62bIsvRcPv0",
         "times": ["10:30 AM", "01:45 PM", "05:00 PM", "08:15 PM"],
@@ -65,6 +118,8 @@ MOVIES = [
         "title": "Dune: Part THREE (IMAX)",
         "screen": "Screen 1 • IMAX with Laser",
         "price": 650.0,
+        "elite_price": 650.0,
+        "classic_price": 450.0,
         "poster_url": "https://images.weserv.nl/?url=www.impawards.com/2026/posters/dune_part_three_ver10.jpg",
         "trailer_url": "https://www.youtube-nocookie.com/embed/NdvqHc56lE0",
         "times": ["12:45 PM", "07:30 PM"],
@@ -74,6 +129,8 @@ MOVIES = [
         "title": "Avengers : Endgame Encore",
         "screen": "Screen 2 • Dolby Atmos 4K",
         "price": 250.0,
+        "elite_price": 250.0,
+        "classic_price": 250.0,
         "poster_url": "https://upload.wikimedia.org/wikipedia/en/0/0d/Avengers_Endgame_poster.jpg",
         "trailer_url": "https://www.youtube-nocookie.com/embed/L2NAh3CIdig",
         "times": ["01:15 PM", "07:45 PM"],
@@ -114,11 +171,14 @@ def load_movies_catalog(supabase=None):
             times = times_by_movie.get(mid, [])
             if not times:
                 continue
+            elite_price, classic_price = get_movie_tier_prices(m)
             catalog.append({
                 "id": mid,
                 "title": m["title"],
                 "screen": m["screen"],
                 "price": float(m["price"]),
+                "elite_price": elite_price,
+                "classic_price": classic_price,
                 "poster_url": m.get("poster_url") or "",
                 "trailer_url": m.get("trailer_url") or "",
                 "times": times,
@@ -133,12 +193,15 @@ def get_all_shows(movies=None):
     source = movies if movies is not None else MOVIES
     show_list = []
     for m in source:
+        elite_price, classic_price = get_movie_tier_prices(m)
         for t in m["times"]:
             show_list.append({
                 "movie_id": m["id"],
                 "movie": m["title"],
                 "screen": m["screen"],
                 "price": m["price"],
+                "elite_price": elite_price,
+                "classic_price": classic_price,
                 "time": t,
                 "poster_url": m["poster_url"],
                 "trailer_url": m["trailer_url"],
@@ -233,11 +296,12 @@ def resolve_show_date(raw_date, ist_zone, prebook_days=7, now_ist=None):
     return requested.isoformat()
 
 
-def evaluate_ticket_window(show_date_str, show_time_str, ist_zone, grace_hours=3, now_ist=None):
+def evaluate_ticket_window(show_date_str, show_time_str, ist_zone, grace_hours=3, early_minutes=60, now_ist=None):
     """Check whether a ticket's screening date/time is valid for gate admission.
 
     Returns (status_code, message):
       - ("OK", "")
+      - ("TOO_EARLY", reason)
       - ("EXPIRED", reason)
       - ("WRONG_DATE", reason)
       - ("INVALID", reason)
@@ -251,6 +315,11 @@ def evaluate_ticket_window(show_date_str, show_time_str, ist_zone, grace_hours=3
         return "EXPIRED", f"Ticket expired — screening was on {show_date_str} at {show_time_str}."
     if show_dt.date() > current.date():
         return "WRONG_DATE", f"Ticket is for {show_date_str} at {show_time_str}, not today's screening."
+    if current < show_dt - timedelta(minutes=early_minutes):
+        return (
+            "TOO_EARLY",
+            f"Entry not open yet — doors open {early_minutes} minutes before the {show_time_str} screening.",
+        )
     if current > show_dt + timedelta(hours=grace_hours):
         return "EXPIRED", f"Ticket entry window closed — {show_time_str} show already ended."
     return "OK", ""

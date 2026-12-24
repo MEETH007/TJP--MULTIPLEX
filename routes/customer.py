@@ -8,9 +8,11 @@ from flask import Blueprint, current_app, flash, redirect, render_template, requ
 from data import (
     FOOD_MENU,
     calculate_server_food_total,
+    calculate_seats_ticket_total,
     can_cancel_booking,
     get_all_shows,
     get_movie_by_id,
+    get_movie_tier_prices,
     get_valid_booking_dates,
     is_booking_cancelled,
     is_show_started,
@@ -133,6 +135,7 @@ def select_seats(show_id):
         return "Database unavailable. Please try again shortly.", 503
 
     unavailable = booked.union(locked_others)
+    elite_price, classic_price = get_movie_tier_prices(chosen_show)
     return render_template(
         "seats.html",
         show=chosen_show,
@@ -141,7 +144,9 @@ def select_seats(show_id):
         movie_title=chosen_show["movie"],
         show_time=chosen_show["time"],
         show_date=show_date,
-        price=chosen_show.get("price", 250.0),
+        price=elite_price,
+        elite_price=elite_price,
+        classic_price=classic_price,
         screen=chosen_show.get("screen", "Screen 1"),
         poster_url=chosen_show.get("poster_url", ""),
         unavailable_seats=list(unavailable),
@@ -187,10 +192,19 @@ def food_and_snacks():
         flash("Your seat locks have expired or were released. Please reselect your seats.")
         return redirect(url_for("customer.select_seats", show_id=active_hold.get("show_id", 0), date=show_date))
 
-    price_per_seat = float(active_hold.get("price_per_seat", 250.0))
+    movies = _get_catalog()
+    movie_obj = get_movie_by_id(active_hold.get("movie_id"), movies=movies)
+    if active_hold.get("ticket_total") is not None and active_hold.get("seat_prices"):
+        ticket_total = round(float(active_hold["ticket_total"]), 2)
+    elif movie_obj:
+        ticket_total = calculate_seats_ticket_total(movie_obj, active_hold["seats"])
+    else:
+        price_per_seat = float(active_hold.get("price_per_seat", 250.0))
+        ticket_total = round(price_per_seat * len(active_hold["seats"]), 2)
+
     enriched_hold = dict(active_hold)
     enriched_hold["show_date"] = show_date
-    enriched_hold["ticket_total"] = round(price_per_seat * len(enriched_hold["seats"]), 2)
+    enriched_hold["ticket_total"] = ticket_total
     enriched_hold.setdefault("checkout_token", uuid.uuid4().hex)
     session["active_hold"] = enriched_hold
 
@@ -238,8 +252,15 @@ def confirm_booking():
         return redirect(url_for("customer.index"))
 
     selected_seats = active_hold["seats"]
-    price_per_seat = float(active_hold.get("price_per_seat", 0.0))
-    ticket_total = round(price_per_seat * len(selected_seats), 2)
+    movies = _get_catalog()
+    movie_obj = get_movie_by_id(movie_id, movies=movies)
+    if active_hold.get("ticket_total") is not None and active_hold.get("seat_prices"):
+        ticket_total = round(float(active_hold["ticket_total"]), 2)
+    elif movie_obj:
+        ticket_total = calculate_seats_ticket_total(movie_obj, selected_seats)
+    else:
+        price_per_seat = float(active_hold.get("price_per_seat", 0.0))
+        ticket_total = round(price_per_seat * len(selected_seats), 2)
 
     customer_name = (request.form.get("name", "").strip() or active_hold.get("guest_name", "") or "Guest")[:120]
     customer_email = (request.form.get("email", "").strip() or active_hold.get("guest_email", ""))[:160]

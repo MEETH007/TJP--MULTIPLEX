@@ -2,20 +2,21 @@
 {% block title %}Select Seats — {{ show.movie }} — TJP Cinema{% endblock %}
 {% block concierge_btn_class %}lifted{% endblock %}
 
-{% macro render_pvr_seat(row_char, col_num, tier_label) %}
+{% macro render_pvr_seat(row_char, col_num, tier_label, seat_price) %}
     {% set seat_code = row_char ~ col_num|string %}
     {% if seat_code in unavailable_seats and seat_code not in my_locked_seats %}
-        <div class="seat-pill occupied" data-seat="{{ seat_code }}" data-tier="{{ tier_label }}" title="{{ seat_code }} — Unavailable">{{ col_num }}</div>
+        <div class="seat-pill occupied" data-seat="{{ seat_code }}" data-tier="{{ tier_label }}" data-price="{{ seat_price }}" title="{{ seat_code }} — Unavailable">{{ col_num }}</div>
     {% else %}
         <label style="margin: 0; line-height: 0;">
             <input type="checkbox" name="seats" value="{{ seat_code }}" style="display:none;" class="seat-checkbox"
-                   data-row="{{ row_char }}" data-col="{{ col_num }}" data-tier="{{ tier_label }}"
+                   data-row="{{ row_char }}" data-col="{{ col_num }}" data-tier="{{ tier_label }}" data-price="{{ seat_price }}"
                    {% if seat_code in my_locked_seats %}checked{% endif %}>
             <div class="seat-pill available {% if seat_code in my_locked_seats %}selected{% endif %}"
                  data-seat="{{ seat_code }}"
                  data-row="{{ row_char }}"
                  data-col="{{ col_num }}"
-                 data-tier="{{ tier_label }}">{{ col_num }}</div>
+                 data-tier="{{ tier_label }}"
+                 data-price="{{ seat_price }}">{{ col_num }}</div>
         </label>
     {% endif %}
 {% endmacro %}
@@ -33,7 +34,11 @@
                 <span>&bull;</span>
                 <strong>{{ show.time }}</strong>
                 <span>&bull;</span>
-                <span>Rs. {{ "%.0f"|format(show.price) }} / seat</span>
+                {% if elite_price == classic_price %}
+                    <span>Rs. {{ "%.0f"|format(elite_price) }} / seat</span>
+                {% else %}
+                    <span>Classic Rs. {{ "%.0f"|format(classic_price) }} &bull; Elite Rs. {{ "%.0f"|format(elite_price) }}</span>
+                {% endif %}
                 <span>&bull;</span>
                 <span id="open-seat-count">Checking hall...</span>
             </div>
@@ -53,7 +58,7 @@
 
         <div class="seat-legend" aria-label="Seat legend">
             <div class="legend-item"><span class="legend-swatch avail"></span><span>Available</span></div>
-            <div class="legend-item"><span class="legend-swatch prime"></span><span>Prime Center</span></div>
+            <div class="legend-item"><span class="legend-swatch prime"></span><span>Elite Prime Center</span></div>
             <div class="legend-item"><span class="legend-swatch sel"></span><span>Selected</span></div>
             <div class="legend-item"><span class="legend-swatch occ"></span><span>Reserved</span></div>
         </div>
@@ -88,56 +93,52 @@
             <div class="auditorium-viewport" id="viewport">
                 <div id="pvr-stage">
 
-                    <!-- ELITE TIER (Rows O to H) -->
-                    <div class="tier-divider">Elite Tier &bull; Rs. {{ "%.0f"|format(show.price) }}</div>
+                    <!-- CLASSIC TIER (Front rows near screen: O to H) -->
+                    <div class="tier-divider">Classic Tier &bull; Front Rows O–H &bull; Rs. {{ "%.0f"|format(classic_price) }}</div>
 
                     <!-- Row O (29 seats) -->
                     <div class="pvr-row" data-row-row="O">
                         <span class="row-letter">O</span>
-                        <div class="seat-block">{% for c in range(1, 10) %}{{ render_pvr_seat("O", c, "Elite") }}{% endfor %}</div>
+                        <div class="seat-block">{% for c in range(1, 10) %}{{ render_pvr_seat("O", c, "Classic Front", classic_price) }}{% endfor %}</div>
                         <div class="aisle-gap"></div>
-                        <div class="seat-block">{% for c in range(10, 21) %}{{ render_pvr_seat("O", c, "Elite") }}{% endfor %}</div>
+                        <div class="seat-block">{% for c in range(10, 21) %}{{ render_pvr_seat("O", c, "Classic Front", classic_price) }}{% endfor %}</div>
                         <div class="aisle-gap"></div>
-                        <div class="seat-block">{% for c in range(21, 30) %}{{ render_pvr_seat("O", c, "Elite") }}{% endfor %}</div>
+                        <div class="seat-block">{% for c in range(21, 30) %}{{ render_pvr_seat("O", c, "Classic Front", classic_price) }}{% endfor %}</div>
                         <span class="row-letter">O</span>
                     </div>
 
                     {% set upper_rows = ['N', 'M', 'L', 'K', 'J', 'I', 'H'] %}
-                    {% set prime_rows = ['L', 'K', 'J', 'I'] %}
                     {% for r_char in upper_rows %}
-                    {% if r_char == 'L' %}
-                        <div class="tier-divider prime">Prime Center Sightline &bull; Rows L–I</div>
-                    {% endif %}
-                    <div class="pvr-row {% if r_char in prime_rows %}is-prime{% endif %}" data-row-row="{{ r_char }}">
+                    <div class="pvr-row" data-row-row="{{ r_char }}">
                         <span class="row-letter">{{ r_char }}</span>
-                        <div class="seat-block">{% for c in range(1, 11) %}{{ render_pvr_seat(r_char, c, "Prime Center" if r_char in prime_rows else "Elite") }}{% endfor %}</div>
+                        <div class="seat-block">{% for c in range(1, 11) %}{{ render_pvr_seat(r_char, c, "Classic", classic_price) }}{% endfor %}</div>
                         <div class="aisle-gap"></div>
-                        <div class="seat-block">{% for c in range(11, 22) %}{{ render_pvr_seat(r_char, c, "Prime Center" if r_char in prime_rows else "Elite") }}{% endfor %}</div>
+                        <div class="seat-block">{% for c in range(11, 22) %}{{ render_pvr_seat(r_char, c, "Classic", classic_price) }}{% endfor %}</div>
                         <div class="aisle-gap"></div>
-                        <div class="seat-block">{% for c in range(22, 32) %}{{ render_pvr_seat(r_char, c, "Prime Center" if r_char in prime_rows else "Elite") }}{% endfor %}</div>
+                        <div class="seat-block">{% for c in range(22, 32) %}{{ render_pvr_seat(r_char, c, "Classic", classic_price) }}{% endfor %}</div>
                         <span class="row-letter">{{ r_char }}</span>
                     </div>
                     {% endfor %}
 
                     <div class="walkway-tier-gap"></div>
 
-                    <!-- CLASSIC TIER (Rows G to A) -->
-                    <div class="tier-divider">Classic Tier &bull; Rs. {{ "%.0f"|format(show.price) }}</div>
+                    <!-- ELITE TIER (Mid & Rear rows: G to A) -->
+                    <div class="tier-divider prime">Elite Tier &bull; Mid &amp; Rear Rows G–A &bull; Rs. {{ "%.0f"|format(elite_price) }}</div>
 
                     {% set middle_rows = ['G', 'F', 'E'] %}
                     {% for r_char in middle_rows %}
-                    <div class="pvr-row" data-row-row="{{ r_char }}">
+                    <div class="pvr-row is-prime" data-row-row="{{ r_char }}">
                         <span class="row-letter">{{ r_char }}</span>
                         <div class="seat-block" style="margin-left: 72px;">
-                            {% for c in range(1, 7) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}
+                            {% for c in range(1, 7) %}{{ render_pvr_seat(r_char, c, "Elite Prime Center", elite_price) }}{% endfor %}
                         </div>
                         <div class="aisle-gap"></div>
                         <div class="seat-block">
-                            {% for c in range(7, 18) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}
+                            {% for c in range(7, 18) %}{{ render_pvr_seat(r_char, c, "Elite Prime Center", elite_price) }}{% endfor %}
                         </div>
                         <div class="aisle-gap"></div>
                         <div class="seat-block" style="margin-right: 72px;">
-                            {% for c in range(18, 24) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}
+                            {% for c in range(18, 24) %}{{ render_pvr_seat(r_char, c, "Elite Prime Center", elite_price) }}{% endfor %}
                         </div>
                         <span class="row-letter">{{ r_char }}</span>
                     </div>
@@ -147,11 +148,11 @@
                     {% for r_char in lower_rows %}
                     <div class="pvr-row" data-row-row="{{ r_char }}">
                         <span class="row-letter">{{ r_char }}</span>
-                        <div class="seat-block">{% for c in range(1, 11) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}</div>
+                        <div class="seat-block">{% for c in range(1, 11) %}{{ render_pvr_seat(r_char, c, "Elite", elite_price) }}{% endfor %}</div>
                         <div class="aisle-gap"></div>
-                        <div class="seat-block">{% for c in range(11, 22) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}</div>
+                        <div class="seat-block">{% for c in range(11, 22) %}{{ render_pvr_seat(r_char, c, "Elite", elite_price) }}{% endfor %}</div>
                         <div class="aisle-gap"></div>
-                        <div class="seat-block">{% for c in range(22, 32) %}{{ render_pvr_seat(r_char, c, "Classic") }}{% endfor %}</div>
+                        <div class="seat-block">{% for c in range(22, 32) %}{{ render_pvr_seat(r_char, c, "Elite", elite_price) }}{% endfor %}</div>
                         <span class="row-letter">{{ r_char }}</span>
                     </div>
                     {% endfor %}
@@ -160,7 +161,7 @@
                     <div class="pvr-row" data-row-row="A">
                         <span class="row-letter">A</span>
                         <div class="seat-block">
-                            {% for c in range(1, 35) %}{{ render_pvr_seat("A", c, "Classic Front") }}{% endfor %}
+                            {% for c in range(1, 35) %}{{ render_pvr_seat("A", c, "Elite Back Row", elite_price) }}{% endfor %}
                         </div>
                         <span class="row-letter">A</span>
                     </div>
@@ -284,9 +285,10 @@
         pill.addEventListener('mouseenter', () => {
             const code = pill.getAttribute('data-seat');
             const tier = pill.getAttribute('data-tier') || 'Standard';
+            const price = parseFloat(pill.getAttribute('data-price')) || seatPrice;
             const rect = pill.getBoundingClientRect();
             ttCode.textContent = `${code} • ${tier}`;
-            ttDetail.textContent = `Rs. ${seatPrice.toLocaleString('en-IN')}`;
+            ttDetail.textContent = `Rs. ${price.toLocaleString('en-IN')}`;
             tooltip.style.left = `${rect.left + rect.width / 2}px`;
             tooltip.style.top = `${rect.top}px`;
             tooltip.classList.add('visible');
@@ -305,43 +307,45 @@
     }
 
     function autoPickSeats(count) {
-        const preferredRows = ['J', 'K', 'I', 'L', 'H', 'M', 'G', 'F', 'N', 'D', 'E', 'C', 'B', 'O', 'A'];
-        const byRow = {};
-        checkboxes.forEach(cb => {
-            const r = cb.getAttribute('data-row');
-            const c = parseInt(cb.getAttribute('data-col'), 10);
-            if (!byRow[r]) byRow[r] = [];
-            byRow[r].push({ cb, col: c });
-        });
-
+        // Search strictly within each .seat-block so groups never split across an aisle
+        const preferredRows = ['F', 'E', 'G', 'D', 'C', 'B', 'A', 'I', 'J', 'K', 'H', 'L', 'M', 'N', 'O'];
         let bestGroup = null;
         let bestScore = Infinity;
 
         for (let rIdx = 0; rIdx < preferredRows.length; rIdx++) {
             const row = preferredRows[rIdx];
-            const items = (byRow[row] || []).sort((a, b) => a.col - b.col);
-            for (let i = 0; i <= items.length - count; i++) {
-                let contiguous = true;
-                for (let k = 1; k < count; k++) {
-                    if (items[i + k].col !== items[i + k - 1].col + 1) {
-                        contiguous = false;
-                        break;
+            const rowEl = document.querySelector(`.pvr-row[data-row-row="${row}"]`);
+            if (!rowEl) continue;
+            const rowCenter = row === 'A' ? 17.5 : (['G', 'F', 'E'].includes(row) ? 12 : 16);
+            const blocks = rowEl.querySelectorAll('.seat-block');
+
+            blocks.forEach(block => {
+                const items = Array.from(block.querySelectorAll('.seat-checkbox'))
+                    .map(cb => ({ cb, col: parseInt(cb.getAttribute('data-col'), 10) }))
+                    .sort((a, b) => a.col - b.col);
+
+                for (let i = 0; i <= items.length - count; i++) {
+                    let contiguous = true;
+                    for (let k = 1; k < count; k++) {
+                        if (items[i + k].col !== items[i + k - 1].col + 1) {
+                            contiguous = false;
+                            break;
+                        }
+                    }
+                    if (!contiguous) continue;
+                    const groupCenter = (items[i].col + items[i + count - 1].col) / 2;
+                    const score = rIdx * 20 + Math.abs(groupCenter - rowCenter);
+                    if (score < bestScore) {
+                        bestScore = score;
+                        bestGroup = items.slice(i, i + count).map(x => x.cb);
                     }
                 }
-                if (!contiguous) continue;
-                const rowCenter = row === 'A' ? 17.5 : (['G', 'F', 'E'].includes(row) ? 12 : 16);
-                const groupCenter = (items[i].col + items[i + count - 1].col) / 2;
-                const score = rIdx * 20 + Math.abs(groupCenter - rowCenter);
-                if (score < bestScore) {
-                    bestScore = score;
-                    bestGroup = items.slice(i, i + count).map(x => x.cb);
-                }
-            }
-            if (bestGroup && rIdx <= 3) break;
+            });
+            if (bestGroup && rIdx <= 2) break;
         }
 
         if (!bestGroup) {
-            alert(`Could not find ${count} adjacent available seats. Try selecting manually.`);
+            alert(`Could not find ${count} adjacent available seats in the same row section. Try selecting manually.`);
             return;
         }
 
@@ -364,9 +368,14 @@
     }
 
     function updateSelectionSummary() {
-        const selected = checkboxes.filter(c => c.checked).map(c => c.value);
+        const selectedBoxes = checkboxes.filter(c => c.checked);
+        const selected = selectedBoxes.map(c => c.value);
+        const totalAmount = selectedBoxes.reduce((sum, cb) => {
+            const p = parseFloat(cb.getAttribute('data-price'));
+            return sum + (Number.isFinite(p) ? p : seatPrice);
+        }, 0);
         selectedCount.textContent = selected.length;
-        runningTotal.textContent = (selected.length * seatPrice).toLocaleString('en-IN');
+        runningTotal.textContent = totalAmount.toLocaleString('en-IN');
 
         seatSummary.textContent = '';
         if (selected.length === 0) {

@@ -3,6 +3,7 @@
 import logging
 import os
 from flask import Flask, jsonify, render_template, request
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from config import Config
 from extensions import limiter
@@ -35,6 +36,10 @@ def create_app(test_config=None, supabase_client=None, gemini_client=None):
     _configure_logging(cfg.get("LOG_LEVEL", "INFO"))
     app.config.update(cfg)
     app.secret_key = app.config["SECRET_KEY"]
+
+    proxy_hops = int(app.config.get("TRUST_PROXY_COUNT", 0) or 0)
+    if proxy_hops > 0:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxy_hops, x_proto=proxy_hops, x_host=proxy_hops)
 
     # Configure rate limiter (Flask-Limiter)
     limiter.init_app(app)

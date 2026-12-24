@@ -15,8 +15,6 @@
                 <span>Featured Screening</span>
                 <span class="sep">&bull;</span>
                 <span>{{ featured.screen }}</span>
-                <span class="sep">&bull;</span>
-                <span>Rs. {{ "%.0f"|format(featured.price) }}</span>
             </div>
             <h1 class="spotlight-title">{{ featured.title }}</h1>
             <p class="spotlight-desc">
@@ -78,7 +76,6 @@
                 <div class="film-poster-box">
                     <img src="{{ movie.poster_url }}" alt="{{ movie.title }}" class="film-poster-img" loading="lazy">
                     <div class="film-poster-overlay">
-                        <span class="film-price-tag">Rs. {{ "%.0f"|format(movie.price) }}</span>
                         {% if movie.trailer_url %}
                             <button type="button"
                                     class="film-play-btn"

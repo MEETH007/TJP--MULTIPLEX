@@ -215,6 +215,12 @@ class _FakeRpc:
             if conflicts:
                 return _FakeResult({"status": "conflict", "seats": conflicts})
 
+            # Preserve existing unexpired hold timer for this session
+            existing_expiries = [
+                l["expires_at"] for l in self.db.tables["seat_locks"]
+                if l["session_id"] == session_id and l["expires_at"] > now.isoformat()
+            ]
+
             # Release ALL prior locks for this session across ALL shows
             if self.db.rpc_releases_all_shows:
                 self.db.tables["seat_locks"] = [
@@ -228,7 +234,8 @@ class _FakeRpc:
                         and l["show_time"] == show_time and l["session_id"] == session_id
                     )
                 ]
-            expires_at = (now + timedelta(minutes=ttl)).isoformat()
+            fresh_expiry = (now + timedelta(minutes=ttl)).isoformat()
+            expires_at = min([fresh_expiry, *existing_expiries]) if existing_expiries else fresh_expiry
             for s in seats:
                 self.db._lock_id += 1
                 self.db.tables["seat_locks"].append({
@@ -572,9 +579,10 @@ def test_full_checkout_idempotent_double_click_demo_labels_and_receipt_ownership
     tomorrow = _tomorrow_iso()
     csrf = _extract_csrf(client.get(f"/select-seats/0?date={tomorrow}").data)
 
+    # Select I5 (Front Classic Rs. 450) + F5 (Mid Elite Rs. 650) = Rs. 1,100 on IMAX
     assert client.post(
         "/api/lock-seats",
-        json={"show_id": 0, "show_date": tomorrow, "seats": ["I5", "I6"]},
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["I5", "F5"]},
         headers={"X-CSRF-Token": csrf},
     ).status_code == 200
 
@@ -584,7 +592,7 @@ def test_full_checkout_idempotent_double_click_demo_labels_and_receipt_ownership
         follow_redirects=False,
     )
     assert food_page.status_code == 200
-    assert b"I5, I6" in food_page.data
+    assert b"I5, F5" in food_page.data
     assert b"No Real Payment" in food_page.data
     checkout_token = _extract_checkout_token(food_page.data)
 
@@ -600,10 +608,10 @@ def test_full_checkout_idempotent_double_click_demo_labels_and_receipt_ownership
     assert confirm1.status_code == 200
     assert len(db.tables["bookings"]) == 1
     booking = db.tables["bookings"][0]
-    assert booking["ticket_total"] == 1300.0
+    assert booking["ticket_total"] == 1100.0
     assert booking["food_total"] == 420.0
-    assert booking["total_price"] == 1720.0
-    assert booking["seats"] == "I5,I6"
+    assert booking["total_price"] == 1520.0
+    assert booking["seats"] == "I5,F5"
     assert db.tables["seat_locks"] == []
     assert b"Classic Butter Popcorn" in confirm1.data
     assert b"No payment charged" in confirm1.data or b"No real payment charged" in confirm1.data
@@ -649,10 +657,8 @@ def test_gate_scanner_checks_dates_atomic_checkin_and_signature(env):
     app, db, client = env
     now_ist = datetime.now(IST)
     today_iso = now_ist.date().isoformat()
-    # Pick a time clearly in the valid window for today (or test helper directly)
-    future_time = "11:45 PM"
-    if now_ist.hour == 23 and now_ist.minute >= 45:
-        pytest.skip("Too close to midnight IST for 11:45 PM slot")
+    # Pick current IST time so the ticket is strictly inside the [show-60m, show+3h] gate window
+    future_time = now_ist.strftime("%I:%M %p")
 
     tid_valid = "TJP-1234ABCD"
     tid_old = "TJP-20200001"
@@ -1240,4 +1246,226 @@ def test_ai_context_omits_started_shows_and_home_links_tomorrow(env, monkeypatch
     assert "12:01 AM" not in captured["system_instruction"]
     assert "(started)" not in captured["system_instruction"]
     assert "No remaining shows today" in captured["system_instruction"]
+
+
+def test_open_redirect_blocks_control_chars_and_external_hosts(env):
+    from services.security import is_safe_next_url
+
+    assert is_safe_next_url("/my-bookings") is True
+    assert is_safe_next_url("/select-seats/0?date=2026-12-25") is True
+    for bad in ("/\t/evil.example", "/\n/evil.example", "/\r/evil.example", "//evil.example", "\\\\evil.example", "https://evil.example", "/\x7f/evil"):
+        assert is_safe_next_url(bad) is False, f"Should reject {bad!r}"
+
+    _, db, client = env
+    from werkzeug.security import generate_password_hash
+    db.tables["users"].append({
+        "id": "u-redir",
+        "name": "Meeth",
+        "email": "redir@example.com",
+        "password_hash": generate_password_hash("password123"),
+    })
+    csrf = _extract_csrf(client.get("/login").data)
+    res = client.post(
+        "/login",
+        data={
+            "csrf_token": csrf,
+            "email": "redir@example.com",
+            "password": "password123",
+            "next": "/\t/evil.example",
+        },
+        follow_redirects=False,
+    )
+    assert res.status_code in (301, 302)
+    assert "evil.example" not in res.headers["Location"]
+    assert res.headers["Location"].endswith("/my-bookings")
+
+
+def test_logout_clears_entire_session(env):
+    _, db, client = env
+    from werkzeug.security import generate_password_hash
+    db.tables["users"].append({
+        "id": "u-out",
+        "name": "Meeth",
+        "email": "out@example.com",
+        "password_hash": generate_password_hash("password123"),
+    })
+    db.tables["bookings"].append({
+        "ticket_id": "TJP-00AA1122", "user_id": "u-out", "name": "Meeth",
+        "email": "out@example.com", "movie_id": 0, "movie": "Odyssey (IMAX)",
+        "show_date": _tomorrow_iso(), "show_time": "04:00 PM", "seats": "F5",
+        "total_price": 650.0, "status": "confirmed",
+    })
+    csrf = _extract_csrf(client.get("/login").data)
+    assert client.post(
+        "/login",
+        data={"csrf_token": csrf, "email": "out@example.com", "password": "password123"},
+    ).status_code in (301, 302)
+
+    csrf2 = _extract_csrf(client.get("/").data)
+    # Unlock admin and simulate owning a guest ticket in the same session
+    assert client.post(
+        "/api/admin-unlock",
+        json={"passcode": "ledger-pass"},
+        headers={"X-CSRF-Token": csrf2},
+    ).status_code == 200
+    with client.session_transaction() as sess:
+        sess["owned_tickets"] = ["TJP-00AA1122"]
+
+    csrf3 = _extract_csrf(client.get("/").data)
+    client.post("/logout", data={"csrf_token": csrf3}, follow_redirects=False)
+
+    # Admin, gate scanner, and previous ticket pass are ALL revoked after logout
+    assert client.get("/scan", follow_redirects=False).status_code in (301, 302)
+    assert b"Ledger Locked" in client.get("/bookings").data
+    assert client.get("/ticket/TJP-00AA1122").status_code == 403
+
+
+def test_proxy_fix_separates_rate_limits_by_client_ip(env):
+    _, _, client = env
+    csrf = _extract_csrf(client.get("/").data)
+    # Exhaust IP 1's 5/min login limit
+    for _ in range(5):
+        r = client.post(
+            "/api/admin-unlock",
+            json={"passcode": "wrong"},
+            headers={"X-CSRF-Token": csrf, "X-Forwarded-For": "203.0.113.10"},
+        )
+        assert r.status_code == 401
+    blocked = client.post(
+        "/api/admin-unlock",
+        json={"passcode": "wrong"},
+        headers={"X-CSRF-Token": csrf, "X-Forwarded-For": "203.0.113.10"},
+    )
+    assert blocked.status_code == 429
+
+    # Different client IP is NOT blocked by IP 1's failed logins
+    other_ip = client.post(
+        "/api/admin-unlock",
+        json={"passcode": "wrong"},
+        headers={"X-CSRF-Token": csrf, "X-Forwarded-For": "203.0.113.99"},
+    )
+    assert other_ip.status_code == 401
+
+
+def test_non_dict_json_payloads_return_400_instead_of_500(env):
+    _, _, client = env
+    csrf = _extract_csrf(client.get("/").data)
+    for path in ("/api/lock-seats", "/api/admin-unlock", "/api/ai-concierge"):
+        for payload in (["bad"], "not-an-object", 123):
+            res = client.post(path, json=payload, headers={"X-CSRF-Token": csrf})
+            assert res.status_code == 400, f"{path} with {payload!r} returned {res.status_code}"
+
+
+def test_relocking_seats_preserves_hold_timer(env):
+    _, db, client = env
+    tomorrow = _tomorrow_iso()
+    csrf = _extract_csrf(client.get("/").data)
+
+    r1 = client.post(
+        "/api/lock-seats",
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["F5"]},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r1.status_code == 200
+    # Backdate the existing lock so only 3 minutes remain
+    earlier = (datetime.now(timezone.utc) + timedelta(minutes=3)).isoformat()
+    for row in db.tables["seat_locks"]:
+        row["expires_at"] = earlier
+
+    # Re-lock seats -> expiry must NOT extend past `earlier`
+    r2 = client.post(
+        "/api/lock-seats",
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["F5", "F6"]},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r2.status_code == 200
+    assert r2.get_json()["expires_at"] <= earlier
+    assert all(l["expires_at"] <= earlier for l in db.tables["seat_locks"])
+
+
+def test_qr_and_receipt_signatures_are_domain_separated(env):
+    from services.security import get_ticket_qr_signature, get_ticket_receipt_signature
+
+    app, db, _ = env
+    secret = app.config["SECRET_KEY"]
+    tid = "TJP-1234ABCD"
+    qr_sig = get_ticket_qr_signature(tid, secret)
+    receipt_sig = get_ticket_receipt_signature(tid, secret)
+    assert qr_sig != receipt_sig
+
+    db.tables["bookings"].append({
+        "ticket_id": tid, "name": "Guest", "email": "g@example.com",
+        "movie_id": 0, "movie": "Odyssey (IMAX)", "show_date": _tomorrow_iso(),
+        "show_time": "04:00 PM", "seats": "F5", "total_price": 650.0,
+    })
+
+    # QR signature MUST NOT unlock the receipt URL
+    stranger = app.test_client()
+    assert stranger.get(f"/ticket/{tid}?sig={qr_sig}").status_code == 403
+    assert stranger.get(f"/ticket/{tid}?sig={receipt_sig}").status_code == 200
+
+    # Receipt signature MUST NOT pass gate QR verification
+    assert parse_and_verify_ticket_input(f"{tid}.{receipt_sig}", secret_key=secret)[1] == "SIGNED_INVALID"
+    assert parse_and_verify_ticket_input(f"{tid}.{qr_sig}", secret_key=secret) == (tid, "SIGNED_VALID")
+
+
+def test_evaluate_ticket_window_rejects_early_and_midnight_tickets():
+    # 7:45 PM ticket at 12:05 AM same day -> TOO_EARLY
+    same_day_midnight = datetime(2026, 12, 24, 0, 5, tzinfo=IST)
+    assert evaluate_ticket_window("2026-12-24", "07:45 PM", IST, early_minutes=60, now_ist=same_day_midnight)[0] == "TOO_EARLY"
+    # 7:45 PM ticket at 12:05 AM next day -> EXPIRED
+    next_day_midnight = datetime(2026, 12, 25, 0, 5, tzinfo=IST)
+    assert evaluate_ticket_window("2026-12-24", "07:45 PM", IST, early_minutes=60, now_ist=next_day_midnight)[0] == "EXPIRED"
+    # 7:45 PM ticket at 7:00 PM same day -> OK
+    doors_open = datetime(2026, 12, 24, 19, 0, tzinfo=IST)
+    assert evaluate_ticket_window("2026-12-24", "07:45 PM", IST, early_minutes=60, now_ist=doors_open)[0] == "OK"
+
+
+def test_ai_fallback_answers_cancellation_instead_of_doomsday(env):
+    _, db, _ = env
+    reply = build_concierge_reply(
+        "How do I cancel my booking?",
+        gemini_client=None,
+        candidate_models=[],
+        supabase=db,
+        ist_zone=IST,
+        total_seats_per_show=442,
+    )
+    assert "my bookings" in reply.lower()
+    assert "60 minutes" in reply.lower()
+    assert "doomsday" not in reply.lower()
+    assert "avengers" not in reply.lower()
+
+
+def test_tiered_pricing_tiers_home_cards_footer_and_block_autopick(env):
+    from data import MOVIES, calculate_seats_ticket_total, get_seat_tier
+
+    # Front rows O-H = Classic; Mid G-E & Rear D-A = Elite
+    for r in ("O", "N", "M", "L", "K", "J", "I", "H"):
+        assert get_seat_tier(f"{r}5") == "Classic"
+    for r in ("G", "F", "E", "D", "C", "B", "A"):
+        assert get_seat_tier(f"{r}5") == "Elite"
+
+    odyssey, doomsday, spidey, dune, encore = MOVIES[0], MOVIES[1], MOVIES[2], MOVIES[3], MOVIES[4]
+    assert (odyssey["classic_price"], odyssey["elite_price"]) == (450.0, 650.0)
+    assert (dune["classic_price"], dune["elite_price"]) == (450.0, 650.0)
+    assert (doomsday["classic_price"], doomsday["elite_price"]) == (200.0, 350.0)
+    assert (spidey["classic_price"], spidey["elite_price"]) == (200.0, 300.0)
+    assert encore["classic_price"] == encore["elite_price"]
+    assert calculate_seats_ticket_total(doomsday, ["J5", "F5", "A1"]) == 200.0 + 350.0 + 350.0
+
+    _, _, client = env
+    home = client.get("/")
+    assert home.status_code == 200
+    assert b"film-price-tag" not in home.data
+    assert b"All rights reserved." in home.data
+
+    seats_page = client.get(f"/select-seats/0?date={_tomorrow_iso()}")
+    assert seats_page.status_code == 200
+    assert b"Classic Tier" in seats_page.data
+    assert b"Elite Tier" in seats_page.data
+    assert b"Rs. 450" in seats_page.data
+    assert b"Rs. 650" in seats_page.data
+    assert b"rowEl.querySelectorAll('.seat-block')" in seats_page.data
+
 

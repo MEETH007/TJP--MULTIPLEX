@@ -118,10 +118,7 @@ def login():
 
 @auth_bp.route("/logout", methods=["POST"])
 def logout():
-    session.pop("user_id", None)
-    session.pop("user_name", None)
-    session.pop("user_email", None)
-    session.pop("csrf_token", None)
+    session.clear()
     flash("You have been signed out.")
     return redirect(url_for("customer.index"))
 
