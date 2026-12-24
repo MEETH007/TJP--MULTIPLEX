@@ -2,14 +2,14 @@
 {% block title %}{{ title }} — TJP Cinema{% endblock %}
 
 {% block content %}
-<div class="card" style="max-width: 520px; margin: 40px auto; text-align: center; padding: 36px 28px;">
-    <div style="font-family: 'Space Grotesk', sans-serif; font-size: 3rem; font-weight: 900; color: var(--primary); margin-bottom: 8px;">
-        {{ code }}
+<div class="auth-card" style="max-width: 500px; text-align: center;">
+    <div class="surface-panel" style="padding: 44px 32px;">
+        <div class="mono" style="font-size: 2.8rem; font-weight: 700; color: var(--brass); letter-spacing: 0.08em; margin-bottom: 10px;">
+            {{ code }}
+        </div>
+        <h1 class="display-title" style="font-size: 2rem; margin-bottom: 10px;">{{ title }}</h1>
+        <p class="muted-copy" style="margin-bottom: 26px;">{{ message }}</p>
+        <a href="{{ url_for('customer.index') }}" class="btn">← Back to Now Showing</a>
     </div>
-    <h2 style="color: #fff; font-size: 1.4rem; margin-bottom: 10px;">{{ title }}</h2>
-    <p style="color: var(--text-muted); font-size: 0.92rem; line-height: 1.6; margin-bottom: 24px;">
-        {{ message }}
-    </p>
-    <a href="{{ url_for('customer.index') }}" class="btn">← Back to Movies</a>
 </div>
 {% endblock %}

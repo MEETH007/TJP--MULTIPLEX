@@ -3,106 +3,97 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="TJP Cinema — Boutique IMAX Laser, Dolby Atmos screenings, interactive seat selection, and gourmet Pure-Veg concessions.">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{% block title %}TJP Cinema — Premium Movie Experience{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a090b'/%3E%3Crect x='4' y='4' width='56' height='56' rx='11' fill='none' stroke='%23d4a853' stroke-width='2'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-family='Georgia,serif' font-size='28' fill='%23f4f1ea'%3ET%3C/text%3E%3C/svg%3E">
+    <title>{% block title %}TJP Cinema — Private Screening Experience{% endblock %}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800;900&family=Space+Grotesk:wght@600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
     {% block extra_head %}{% endblock %}
 </head>
 <body>
-    <div class="nav-wrapper">
-        <header class="navbar">
-            <a href="{{ url_for('customer.index') }}" class="brand-block">
-                <span class="brand-icon">🎬</span>
-                <span class="brand-text">TJP CINEMA</span>
+    <header class="site-header">
+        <div class="header-inner">
+            <a href="{{ url_for('customer.index') }}" class="brand-mark" id="brand-home-link">
+                <span class="brand-monogram">TJP</span>
+                <span class="brand-sub">Cinema</span>
             </a>
-            <nav class="nav-links">
-                <a href="{{ url_for('customer.index') }}" class="nav-pill {% if request.endpoint == 'customer.index' %}active{% endif %}">Home</a>
+
+            <nav class="nav-primary" aria-label="Main navigation">
+                <a href="{{ url_for('customer.index') }}" class="nav-link {% if request.endpoint == 'customer.index' %}active{% endif %}">Now Showing</a>
                 {% if session.get('user_id') %}
-                    <a href="{{ url_for('auth.my_bookings') }}" class="nav-pill {% if request.endpoint == 'auth.my_bookings' %}active{% endif %}">My Bookings</a>
-                    <form method="POST" action="{{ url_for('auth.logout') }}" style="display: inline; margin: 0;">
+                    <a href="{{ url_for('auth.my_bookings') }}" class="nav-link {% if request.endpoint == 'auth.my_bookings' %}active{% endif %}">My Bookings</a>
+                    <form method="POST" action="{{ url_for('auth.logout') }}" class="nav-inline-form">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button type="submit" class="nav-pill" style="background: transparent; cursor: pointer;">Sign Out</button>
+                        <button type="submit" class="nav-link">Sign Out</button>
                     </form>
                 {% else %}
-                    <a href="{{ url_for('auth.login') }}" class="nav-pill {% if request.endpoint in ('auth.login', 'auth.register') %}active{% endif %}">Sign In</a>
+                    <a href="{{ url_for('auth.login') }}" class="nav-link {% if request.endpoint in ('auth.login', 'auth.register') %}active{% endif %}">Sign In</a>
                 {% endif %}
-                <a href="{{ url_for('admin.scan_ticket') }}" class="nav-pill {% if request.endpoint == 'admin.scan_ticket' %}active{% endif %}">Gate Scanner</a>
-                <a href="{{ url_for('admin.view_bookings') }}" class="nav-pill primary {% if request.endpoint == 'admin.view_bookings' %}active{% endif %}">Admin Portal &rarr;</a>
+                <a href="{{ url_for('admin.scan_ticket') }}" class="nav-link {% if request.endpoint == 'admin.scan_ticket' %}active{% endif %}">Gate Scanner</a>
+                <a href="{{ url_for('admin.view_bookings') }}" class="nav-link nav-link-accent {% if request.endpoint == 'admin.view_bookings' %}active{% endif %}">Admin</a>
             </nav>
-        </header>
-    </div>
+        </div>
+    </header>
 
     {% with messages = get_flashed_messages() %}
         {% if messages %}
-            <div class="flash-container">
+            <div class="flash-stack" role="status" aria-live="polite">
                 {% for message in messages %}
                     {% set msg_lower = message|lower %}
                     {% if 'expired' in msg_lower or 'selection' in msg_lower or 'warning' in msg_lower or 'hold' in msg_lower or 'already' in msg_lower or 'close ' in msg_lower or 'cannot' in msg_lower %}
-                        <div class="flash-alert warning">
-                            <span>⏳</span>
-                            <span>{{ message }}</span>
-                        </div>
+                        <div class="flash-banner warning">{{ message }}</div>
                     {% elif 'incorrect' in msg_lower or 'failed' in msg_lower or 'unauthorized' in msg_lower or 'error' in msg_lower or 'tampered' in msg_lower or 'not match' in msg_lower or 'valid email' in msg_lower or 'at least' in msg_lower %}
-                        <div class="flash-alert error">
-                            <span>⚠️</span>
-                            <span>{{ message }}</span>
-                        </div>
+                        <div class="flash-banner error">{{ message }}</div>
                     {% else %}
-                        <div class="flash-alert success">
-                            <span>✔</span>
-                            <span>{{ message }}</span>
-                        </div>
+                        <div class="flash-banner success">{{ message }}</div>
                     {% endif %}
                 {% endfor %}
             </div>
         {% endif %}
     {% endwith %}
 
-    <main class="container">
+    <main class="main-shell {% block main_class %}{% endblock %}">
         {% block content %}{% endblock %}
     </main>
 
+    <footer class="site-footer">
+        <div class="footer-inner">
+            <span>TJP Cinema &bull; IMAX Laser &amp; Dolby Atmos</span>
+            <span>Demo mode &bull; No real payments charged</span>
+        </div>
+    </footer>
+
     {% block concierge %}
-    <button id="cinebot-btn" type="button" onclick="toggleAIChat()" aria-label="Open Lumière Concierge">
-        <div class="cinebot-icon-orb">
-            <svg viewBox="0 0 24 24">
-                <path d="M12 2L14.39 8.26L21 9.27L16.2 13.97L17.5 20.5L12 17.27L6.5 20.5L7.8 13.97L3 9.27L9.61 8.26L12 2Z" />
-            </svg>
-        </div>
-        <div class="cinebot-label-group">
-            <span class="cinebot-label-title">
-                <span class="cinebot-status-dot"></span>
-                Lumière AI
-            </span>
-            <span class="cinebot-label-sub">VIP Cinema Concierge</span>
-        </div>
+    <button id="cinebot-btn" type="button" class="{% block concierge_btn_class %}{% endblock %}" onclick="toggleAIChat()" aria-label="Open Lumière Concierge">
+        <span class="cinebot-dot">✦</span>
+        <span class="cinebot-btn-text">
+            <strong>Lumière</strong>
+            <span>Concierge</span>
+        </span>
     </button>
 
     <div id="cinebot-window" role="dialog" aria-modal="true" aria-label="Lumière Concierge Chat">
         <div class="cinebot-header">
-            <div class="cinebot-header-left">
-                <span style="font-size: 1.25rem;">🎬</span>
-                <div>
-                    <div class="cinebot-header-title">Lumière Concierge</div>
-                    <div class="cinebot-header-sub">● TJP VIP Service</div>
-                </div>
+            <div>
+                <div class="cinebot-header-title">Lumière</div>
+                <div class="cinebot-header-sub">House Concierge</div>
             </div>
             <button type="button" class="cinebot-close-btn" onclick="toggleAIChat()" aria-label="Close chat">✕</button>
         </div>
 
         <div class="cinebot-messages" id="chatMessages">
             <div class="cinebot-bubble cinebot-bubble-bot">
-                Welcome to TJP Cinema. I am Lumière, your personal VIP Concierge. May I assist you with showtimes, seat reservations, or gourmet refreshments today?
+                Good evening. I am Lumière, your TJP Cinema concierge. Ask me about showtimes, available seats, or our Pure-Veg concession menu.
             </div>
         </div>
 
         <div class="cinebot-footer">
             <form class="cinebot-form" id="aiForm" onsubmit="event.preventDefault(); sendAIMessage();">
-                <input id="aiInput" class="cinebot-input" type="text" maxlength="300" placeholder="Ask Lumière about movies, seats, or IMAX..." autocomplete="off">
-                <button type="submit" class="cinebot-send-btn" aria-label="Send message">➤</button>
+                <input id="aiInput" type="text" maxlength="300" placeholder="Ask about films, seats, or snacks..." autocomplete="off">
+                <button type="submit" class="cinebot-send-btn" aria-label="Send message">→</button>
             </form>
         </div>
     </div>
