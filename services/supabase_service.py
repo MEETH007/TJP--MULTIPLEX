@@ -290,6 +290,15 @@ def get_user_by_id(supabase, user_id):
     return res.data[0] if res.data else None
 
 
+def get_all_users(supabase):
+    """Fetch registered customer accounts without password hashes."""
+    return fetch_all_rows(
+        lambda: supabase.table("users")
+        .select("id, name, email, created_at")
+        .order("created_at", desc=True)
+    )
+
+
 def create_user(supabase, name, email, password_hash):
     payload = {
         "name": str(name).strip()[:120],

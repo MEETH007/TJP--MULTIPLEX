@@ -20,8 +20,19 @@ from services.ai_service import build_concierge_reply
 from services.security import constant_time_equals, get_csrf_token
 from services.supabase_service import lock_seats_atomic
 
+ADMIN_LOCK_RE = re.compile(
+    r"^\s*(?:(?:hi|hey|hello|please|can\s+you|could\s+you)[,\s]+)*"
+    r"(?:lock|close|exit|leave|logout|log\s+out(?:\s+of)?|sign\s+out(?:\s+of)?|disable)\s+"
+    r"(?:the\s+)?(?:admin(?:\s+panel|\s+portal|\s+ledger|\s+mode|\s+console)?|box\s+office(?:\s+console)?|staff\s+mode)"
+    r"(?:\s+please)?\s*[.!?]*\s*$",
+    re.IGNORECASE,
+)
+
 ADMIN_INTENT_RE = re.compile(
-    r"^\s*(?:open|show|enter|access|go\s+to|unlock|switch\s+to)?\s*(?:the\s+)?(?:admin(?:\s+panel|\s+portal|\s+ledger|\s+mode)?|box\s+office(?:\s+console)?|staff\s+mode)\s*[.!?]*\s*$",
+    r"^\s*(?:(?:hi|hey|hello|please|lumiere|lumière|can\s+i|could\s+i|i\s+want\s+to|i\s+need\s+to|let\s+me|take\s+me\s+to|bring\s+me\s+to)[,\s]+)*"
+    r"(?:(?:open|show|enter|access|go\s+to|unlock|switch\s+to|launch|visit)\s+)?"
+    r"(?:the\s+)?(?:admin(?:\s+panel|\s+portal|\s+ledger|\s+mode|\s+console)?|box\s+office(?:\s+console)?|staff\s+mode)"
+    r"(?:\s+please)?\s*[.!?]*\s*$",
     re.IGNORECASE,
 )
 
@@ -155,7 +166,19 @@ def ai_concierge():
                 "reply": "Please keep your query under 300 characters so I can assist you promptly."
             })
 
-        # Intercept admin requests strictly server-side (never forward passwords to Gemini)
+        # Intercept admin lock/unlock requests strictly server-side (never forward passwords to Gemini)
+        if ADMIN_LOCK_RE.match(user_query):
+            if session.get("admin_unlocked"):
+                session.pop("admin_unlocked", None)
+                session.pop("csrf_token", None)
+                new_csrf = get_csrf_token()
+                return jsonify({
+                    "reply": "Admin access locked for this session. Returning to the lobby…",
+                    "csrf_token": new_csrf,
+                    "redirect": "/",
+                })
+            return jsonify({"reply": "Admin access is already locked."})
+
         if ADMIN_INTENT_RE.match(user_query):
             if session.get("admin_unlocked"):
                 return jsonify({

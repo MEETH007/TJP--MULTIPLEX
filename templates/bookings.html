@@ -55,6 +55,10 @@
                 <div class="kpi-label">Demo Total</div>
                 <div class="kpi-val" style="color: var(--sage);">Rs. {{ "%.0f"|format(stats.total_revenue) }}</div>
             </div>
+            <div class="kpi-cell">
+                <div class="kpi-label">Registered Accounts</div>
+                <div class="kpi-val">{{ stats.registered_users }}</div>
+            </div>
         </div>
 
         {% if bookings %}
@@ -117,6 +121,46 @@
                 <p class="muted-copy">No bookings found in Supabase yet.</p>
             </div>
         {% endif %}
+
+        <section style="margin-top: 38px; padding-top: 26px; border-top: 1px solid var(--hairline);" aria-labelledby="registered-accounts-heading">
+            <div style="margin-bottom: 16px;">
+                <span class="eyebrow">Customer Directory</span>
+                <h2 id="registered-accounts-heading" class="display-title" style="font-size: 1.7rem;">Registered Accounts</h2>
+                <p class="muted-copy" style="margin-top: 4px;">Read-only view from Supabase &bull; Password hashes are never exposed</p>
+            </div>
+
+            {% if registered_users %}
+                <div class="table-scroll">
+                    <table class="ledger-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Email</th>
+                                <th>Joined</th>
+                                <th>Active Bookings</th>
+                                <th>Total Bookings</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for u in registered_users %}
+                            <tr>
+                                <td style="color: var(--ink); font-weight: 600;">{{ u.name }}</td>
+                                <td style="color: var(--ink-muted);">{{ u.email }}</td>
+                                <td class="mono" style="font-size: 0.78rem;">{{ (u.created_at or '—')[:10] }}</td>
+                                <td class="mono" style="color: var(--brass-bright);">{{ u.active_bookings }}</td>
+                                <td class="mono" style="color: var(--ink-muted);">{{ u.total_bookings }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <div style="text-align: center; padding: 34px 20px; border: 1px dashed var(--hairline); border-radius: var(--radius-md);">
+                    <p style="font-family: var(--font-display); font-size: 1.25rem; color: var(--ink); margin-bottom: 4px;">No registered accounts yet</p>
+                    <p class="muted-copy">Customers who create an account will appear here.</p>
+                </div>
+            {% endif %}
+        </section>
     {% else %}
         <div style="text-align: center; padding: 54px 20px;">
             <p style="font-family: var(--font-display); font-size: 1.65rem; color: var(--ink); margin-bottom: 6px;">Ledger Locked</p>

@@ -126,13 +126,13 @@ def build_concierge_reply(
         timing_breakdown = []
         for t in m.get("times", []):
             if is_show_started(show_date, t, ist_zone, now_ist=now_ist):
-                timing_breakdown.append(f"{t} (started)")
                 continue
             key = f"{m_id}_{t.strip().lower()}"
             available = max(0, total_seats_per_show - booked_counts.get(key, 0))
             timing_breakdown.append(f"{t} ({available} seats left)")
+        schedule_text = "; ".join(timing_breakdown) if timing_breakdown else "No remaining shows today"
         movie_context.append(
-            f"- id={m_id} | {m['title']} | {m['screen']} | Rs. {m['price']:.0f} | Showtimes: {'; '.join(timing_breakdown)}"
+            f"- id={m_id} | {m['title']} | {m['screen']} | Rs. {m['price']:.0f} | Showtimes: {schedule_text}"
         )
 
     menu_items_desc = ", ".join(item["name"] for item in FOOD_MENU.values())

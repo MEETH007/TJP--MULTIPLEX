@@ -106,7 +106,16 @@
                             {% endif %}
                         {% endfor %}
                         {% if ns.upcoming_count == 0 %}
-                            <span class="muted-copy mono" style="font-size: 0.74rem;">No remaining shows today</span>
+                            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                                <span class="muted-copy mono" style="font-size: 0.74rem;">
+                                    {% if booking_dates and selected_date == booking_dates[0].iso %}No remaining shows today{% else %}No remaining shows{% endif %}
+                                </span>
+                                {% if booking_dates and booking_dates|length > 1 and selected_date == booking_dates[0].iso %}
+                                    <a href="{{ url_for('customer.index', date=booking_dates[1].iso) }}#now-showing" class="slot-btn">
+                                        Book tomorrow →
+                                    </a>
+                                {% endif %}
+                            </div>
                         {% endif %}
                     </div>
                 </div>

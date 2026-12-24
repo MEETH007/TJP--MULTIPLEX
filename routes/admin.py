@@ -13,6 +13,7 @@ from services.security import (
 )
 from services.supabase_service import (
     get_all_bookings,
+    get_all_users,
     get_booking_by_ticket_id,
     mark_ticket_checked_in,
     purge_all_records,
@@ -120,7 +121,9 @@ def view_bookings():
         "total_seats": 0,
         "total_revenue": 0.0,
         "checked_in": 0,
+        "registered_users": 0,
     }
+    registered_users = []
 
     if request.method == "POST":
         action = request.form.get("action", "authenticate")
@@ -144,7 +147,7 @@ def view_bookings():
             session.pop("admin_unlocked", None)
             is_authenticated = False
             flash("Admin ledger locked.")
-            return redirect(url_for("admin.view_bookings"))
+            return redirect(url_for("customer.index"))
 
         elif action == "reset_bookings":
             if is_authenticated and constant_time_equals(entered_pass, current_app.config["ADMIN_RESET_PASSWORD"]):
@@ -181,17 +184,25 @@ def view_bookings():
                 flash("Unauthorized report request.")
 
     if is_authenticated:
+        supabase = current_app.extensions["supabase"]
         try:
-            raw_bookings = get_all_bookings(current_app.extensions["supabase"])
+            raw_bookings = get_all_bookings(supabase)
         except Exception as e:
             logger.error("Supabase fetch error: %r", e)
             raw_bookings = []
             flash("Failed to load live bookings from Supabase.")
 
+        user_active_counts = {}
+        user_total_counts = {}
         ist_zone = current_app.config["IST_ZONE"]
         cutoff = current_app.config["CANCEL_CUTOFF_MINUTES"]
         for b in raw_bookings:
             cancelled = is_booking_cancelled(b)
+            uid = b.get("user_id")
+            if uid is not None:
+                user_total_counts[uid] = user_total_counts.get(uid, 0) + 1
+                if not cancelled:
+                    user_active_counts[uid] = user_active_counts.get(uid, 0) + 1
             can_cancel, _ = can_cancel_booking(b, ist_zone, cutoff_minutes=cutoff, is_admin=True)
             all_bookings.append({**b, "is_cancelled": cancelled, "can_cancel": can_cancel})
             if cancelled:
@@ -207,9 +218,28 @@ def view_bookings():
             if b.get("checked_in_at"):
                 stats["checked_in"] += 1
 
+        try:
+            raw_users = get_all_users(supabase)
+        except Exception as e:
+            logger.warning("Could not load registered accounts: %r", e)
+            raw_users = []
+
+        for u in raw_users:
+            uid = u.get("id")
+            registered_users.append({
+                "id": uid,
+                "name": u.get("name") or "Guest",
+                "email": u.get("email") or "",
+                "created_at": u.get("created_at") or "",
+                "active_bookings": user_active_counts.get(uid, 0),
+                "total_bookings": user_total_counts.get(uid, 0),
+            })
+        stats["registered_users"] = len(registered_users)
+
     return render_template(
         "bookings.html",
         bookings=all_bookings,
+        registered_users=registered_users,
         is_authenticated=is_authenticated,
         stats=stats,
     )

@@ -175,6 +175,7 @@ async function sendAIMessage() {
             body: JSON.stringify({ message: msg }),
         });
         const data = await res.json();
+        if (data.csrf_token) setCsrfToken(data.csrf_token);
         loadingBubble.style.fontStyle = "normal";
         loadingBubble.style.color = "";
         appendSafeReply(
@@ -183,6 +184,10 @@ async function sendAIMessage() {
         );
         if (data.action === "prompt_admin_password") {
             appendAdminPasswordPrompt(loadingBubble, messagesBox);
+        } else if (data.redirect) {
+            setTimeout(() => {
+                window.location.href = data.redirect;
+            }, 550);
         }
     } catch (e) {
         loadingBubble.style.fontStyle = "normal";
