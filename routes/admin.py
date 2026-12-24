@@ -69,9 +69,10 @@ def scan_ticket():
                         ticket_data.get("show_time"),
                         current_app.config["IST_ZONE"],
                         grace_hours=current_app.config["CHECKIN_GRACE_HOURS"],
+                        early_minutes=current_app.config.get("CHECKIN_EARLY_MINUTES", 60),
                     )
                     if window_code != "OK":
-                        status_label = "EXPIRED" if window_code == "EXPIRED" else "WRONG_DATE"
+                        status_label = window_code if window_code in {"EXPIRED", "TOO_EARLY"} else "WRONG_DATE"
                         scan_status = (status_label, window_msg)
                     else:
                         # Single atomic conditional update prevents two scanners admitting the same ticket

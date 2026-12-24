@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from urllib.parse import quote
 
-from data import FOOD_MENU, MOVIES, is_show_started
+from data import FOOD_MENU, MOVIES, get_movie_tier_prices, is_show_started
 from services.supabase_service import get_booked_seat_counts_by_date
 
 logger = logging.getLogger(__name__)
@@ -37,6 +37,10 @@ DEPRECATED_MODEL_PREFIXES = ("gemini-1.", "gemini-2.0", "gemini-2.5")
 
 SAFE_BOOKING_LINK_RE = re.compile(r"\[BOOK:(\d+):([^\]\r\n]{1,20})\]")
 GREETING_RE = re.compile(r"\b(hi|hello|hey|greetings)\b", re.IGNORECASE)
+CANCEL_RE = re.compile(r"\b(cancel|cancelling|canceling|cancellation|cancellations|refund|refunds)\b", re.IGNORECASE)
+TITLE_STOP_WORDS = frozenset({
+    "booking", "pre", "part", "brand", "new", "day", "imax", "encore", "the", "and",
+})
 
 
 def _is_valid_chat_model(model_obj_or_name):
@@ -100,6 +104,13 @@ def sanitize_ai_reply(raw_text):
     return rendered.replace("\n", "<br>")
 
 
+def _format_price_summary(movie):
+    elite_price, classic_price = get_movie_tier_prices(movie)
+    if elite_price == classic_price:
+        return f"Rs. {elite_price:.0f} (Classic & Elite)"
+    return f"Classic Rs. {classic_price:.0f} | Elite Rs. {elite_price:.0f}"
+
+
 def build_concierge_reply(
     user_query,
     gemini_client,
@@ -132,7 +143,7 @@ def build_concierge_reply(
             timing_breakdown.append(f"{t} ({available} seats left)")
         schedule_text = "; ".join(timing_breakdown) if timing_breakdown else "No remaining shows today"
         movie_context.append(
-            f"- id={m_id} | {m['title']} | {m['screen']} | Rs. {m['price']:.0f} | Showtimes: {schedule_text}"
+            f"- id={m_id} | {m['title']} | {m['screen']} | {_format_price_summary(m)} | Showtimes: {schedule_text}"
         )
 
     menu_items_desc = ", ".join(item["name"] for item in FOOD_MENU.values())
@@ -147,8 +158,9 @@ FOOD & BEVERAGES MENU (100% Pure Veg):
 {menu_items_desc}
 
 CINEMA POLICIES:
-- Hall Capacity: {total_seats_per_show} seats.
-- Active 7-minute seat hold during selection (one active show per visitor).
+- Hall Capacity: {total_seats_per_show} seats (Front rows O-H are Classic; Mid & Rear rows G-A are Elite).
+- Active 7-minute seat hold during selection (one active show per visitor; re-locking preserves the original hold timer).
+- Cancellations: Signed-in guests can cancel eligible bookings from My Bookings up to 60 minutes before showtime, releasing seats immediately.
 - Laser 4K projection & Dolby Atmos audio.
 - Demo booking mode: no real payment is charged.
 
@@ -186,23 +198,29 @@ INSTRUCTIONS:
         except Exception as import_err:
             logger.warning("Gemini types import warning: %r", import_err)
 
-    # Deterministic safe fallback — whole-word greeting check prevents matching "hi" inside "which"
+    # Deterministic safe fallback — whole-word checks prevent false matches
     q = user_query.lower()
     if GREETING_RE.search(q):
         return (
             "Welcome to TJP Cinema! I am Lumière, your VIP Concierge. "
-            "Ask me about today's showtimes, live seat availability, or our Pure-Veg snack bar."
+            "Ask me about today's showtimes, live seat availability, cancellations, or our Pure-Veg snack bar."
+        )
+    if CANCEL_RE.search(q):
+        return (
+            "To cancel a booking, sign in to your account and open My Bookings — eligible tickets can be "
+            "cancelled up to 60 minutes before showtime, which releases the seats immediately. "
+            "Demo mode does not charge any real payment."
         )
     for m in catalog:
         keywords = [
-            w for w in m["title"].lower().replace(":", " ").replace("(", " ").replace(")", " ").split()
-            if len(w) > 3
+            w for w in re.split(r"[^a-z0-9]+", m["title"].lower())
+            if len(w) > 3 and w not in TITLE_STOP_WORDS
         ]
-        if any(k in q for k in keywords):
+        if any(re.search(rf"\b{re.escape(k)}\b", q) for k in keywords):
             upcoming = [t for t in m["times"] if not is_show_started(show_date, t, ist_zone, now_ist=now_ist)]
             if upcoming:
                 return sanitize_ai_reply(
-                    f"{m['title']} is playing in {m['screen']} at Rs. {m['price']:.0f}. "
+                    f"{m['title']} is playing in {m['screen']} ({_format_price_summary(m)}). "
                     f"Next upcoming show: [BOOK:{m['id']}:{upcoming[0]}]"
                 )
             return sanitize_ai_reply(

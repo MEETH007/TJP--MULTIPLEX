@@ -640,7 +640,7 @@ input[type="password"]:focus {
     background: linear-gradient(180deg, transparent 58%, rgba(10, 9, 11, 0.88) 100%);
     display: flex;
     align-items: flex-end;
-    justify-content: space-between;
+    justify-content: flex-end;
     padding: 14px;
 }
 

@@ -183,6 +183,7 @@ set search_path = public
 as $$
 declare
     v_conflicts text[];
+    v_existing_expiry timestamptz;
     v_expires_at timestamptz := now() + make_interval(mins => p_ttl_minutes);
     v_seat text;
 begin
@@ -220,6 +221,17 @@ begin
 
     if v_conflicts is not null and array_length(v_conflicts, 1) > 0 then
         return jsonb_build_object('status', 'conflict', 'seats', v_conflicts);
+    end if;
+
+    -- Preserve active unexpired hold timer so re-locking cannot extend a hold indefinitely
+    select min(sl.expires_at)
+    into v_existing_expiry
+    from public.seat_locks sl
+    where sl.session_id = p_session_id
+      and sl.expires_at > now();
+
+    if v_existing_expiry is not null then
+        v_expires_at := least(v_expires_at, v_existing_expiry);
     end if;
 
     delete from public.seat_locks

@@ -8,7 +8,9 @@ from flask import Blueprint, current_app, jsonify, request, session
 
 from data import (
     VALID_SEATS,
+    calculate_seats_ticket_total,
     get_all_shows,
+    get_seat_price,
     is_show_started,
     load_movies_catalog,
     normalize_seat_list,
@@ -40,6 +42,19 @@ logger = logging.getLogger(__name__)
 api_bp = Blueprint("api", __name__)
 
 
+def _get_json_object():
+    """Return parsed JSON object or (None, 400 response) if payload is a list/primitive."""
+    raw = request.get_json(silent=True)
+    if raw is None:
+        return {}, None
+    if not isinstance(raw, dict):
+        return None, (
+            jsonify({"success": False, "message": "Invalid JSON body; expected an object."}),
+            400,
+        )
+    return raw, None
+
+
 @api_bp.route("/healthz", methods=["GET"])
 def healthz():
     return jsonify({"status": "ok"}), 200
@@ -48,7 +63,10 @@ def healthz():
 @api_bp.route("/api/lock-seats", methods=["POST"])
 @limiter.limit(lambda: current_app.config["RATELIMIT_LOCK_SEATS"])
 def api_lock_seats():
-    data = request.get_json(silent=True) or {}
+    data, err_resp = _get_json_object()
+    if err_resp is not None:
+        return err_resp
+
     show_id = data.get("show_id")
     raw_seats = data.get("seats", [])
     max_seats = current_app.config["MAX_SEATS_PER_BOOKING"]
@@ -101,7 +119,7 @@ def api_lock_seats():
 
     user_sid = get_session_id()
     try:
-        ok, conflict_seats = lock_seats_atomic(
+        ok, conflict_seats, expires_iso = lock_seats_atomic(
             supabase,
             show["movie_id"],
             show["movie"],
@@ -120,9 +138,11 @@ def api_lock_seats():
                 409,
             )
 
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=hold_minutes)
-        expires_iso = expires_at.isoformat()
-        price_per_seat = float(show["price"])
+        if not expires_iso:
+            expires_iso = (datetime.now(timezone.utc) + timedelta(minutes=hold_minutes)).isoformat()
+        ticket_total = calculate_seats_ticket_total(show, seats)
+        avg_price = round(ticket_total / len(seats), 2)
+        seat_prices = {s: get_seat_price(show, s) for s in seats}
 
         session["active_hold"] = {
             "show_id": show_id,
@@ -132,8 +152,9 @@ def api_lock_seats():
             "show_date": show_date,
             "show_time": show["time"],
             "seats": seats,
-            "price_per_seat": price_per_seat,
-            "ticket_total": round(price_per_seat * len(seats), 2),
+            "seat_prices": seat_prices,
+            "price_per_seat": avg_price,
+            "ticket_total": ticket_total,
             "expires_at": expires_iso,
             "checkout_token": uuid.uuid4().hex,
         }
@@ -142,6 +163,7 @@ def api_lock_seats():
             "success": True,
             "show_date": show_date,
             "seats": seats,
+            "ticket_total": ticket_total,
             "expires_at": expires_iso,
             "minutes": hold_minutes,
         })
@@ -154,7 +176,14 @@ def api_lock_seats():
 @limiter.limit(lambda: current_app.config["RATELIMIT_AI"])
 def ai_concierge():
     try:
-        data = request.get_json(silent=True) or {}
+        data, err_resp = _get_json_object()
+        if err_resp is not None:
+            return jsonify({
+                "success": False,
+                "message": "Invalid JSON body; expected an object.",
+                "reply": "Invalid request format.",
+            }), 400
+
         user_query = str(data.get("message", "")).strip()
 
         if not user_query:
@@ -212,7 +241,10 @@ def ai_concierge():
 @limiter.limit(lambda: current_app.config["RATELIMIT_LOGIN"])
 def api_admin_unlock():
     """Verify admin passcode from Lumière chat prompt with constant-time compare and rate limiting."""
-    data = request.get_json(silent=True) or {}
+    data, err_resp = _get_json_object()
+    if err_resp is not None:
+        return err_resp
+
     entered = str(data.get("passcode", "")).strip()
     if not entered or not constant_time_equals(entered, current_app.config["BOOKINGS_PASSWORD"]):
         logger.warning("Failed admin unlock attempt via Lumière concierge.")

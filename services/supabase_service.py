@@ -85,12 +85,40 @@ def release_all_session_locks(supabase, session_id):
         logger.warning("Could not release prior session locks: %r", e)
 
 
-def lock_seats_atomic(supabase, movie_id, movie_title, show_date, show_time, session_id, seats, ttl_minutes):
-    """Call Postgres RPC to atomically lock seats. Returns (ok, conflict_seats).
+def _parse_iso_utc(value):
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except (ValueError, TypeError):
+        return None
 
-    Also enforces one active show hold per visitor session on older DBs where
-    lock_seats_atomic hasn't been re-applied yet.
+
+def lock_seats_atomic(supabase, movie_id, movie_title, show_date, show_time, session_id, seats, ttl_minutes):
+    """Call Postgres RPC to atomically lock seats. Returns (ok, conflict_seats, expires_at_iso).
+
+    Preserves the session's earliest active unexpired hold timer so re-locking
+    cannot extend a hold indefinitely, and enforces one active show hold per session
+    even on older DBs where lock_seats_atomic hasn't been re-applied yet.
     """
+    now_utc = datetime.now(timezone.utc)
+    now_iso = now_utc.isoformat()
+    preserved_expiry_dt = None
+    try:
+        prior = (
+            supabase.table("seat_locks")
+            .select("expires_at")
+            .eq("session_id", session_id)
+            .gt("expires_at", now_iso)
+            .execute()
+        )
+        for row in (prior.data or []):
+            dt = _parse_iso_utc(row.get("expires_at"))
+            if dt and dt > now_utc:
+                if preserved_expiry_dt is None or dt < preserved_expiry_dt:
+                    preserved_expiry_dt = dt
+    except Exception as prior_err:
+        logger.warning("Prior hold expiry check warning: %r", prior_err)
+
     rpc_res = supabase.rpc(
         "lock_seats_atomic",
         {
@@ -109,13 +137,18 @@ def lock_seats_atomic(supabase, movie_id, movie_title, show_date, show_time, ses
         result_data = result_data[0]
 
     if isinstance(result_data, dict) and result_data.get("status") == "conflict":
-        return False, result_data.get("seats", [])
+        return False, result_data.get("seats", []), None
 
-    # Belt-and-suspenders: ensure no stale locks remain for this session on OTHER shows
+    rpc_expiry_dt = _parse_iso_utc(result_data.get("expires_at")) if isinstance(result_data, dict) else None
+    fresh_expiry_dt = rpc_expiry_dt or (now_utc + timedelta(minutes=ttl_minutes))
+    final_expiry_dt = min(fresh_expiry_dt, preserved_expiry_dt) if preserved_expiry_dt else fresh_expiry_dt
+    final_expiry_iso = final_expiry_dt.isoformat()
+
+    # Belt-and-suspenders for older DB RPCs: clamp expiry & clear other-show holds
     try:
         existing = (
             supabase.table("seat_locks")
-            .select("id, movie_id, show_date, show_time")
+            .select("id, movie_id, show_date, show_time, expires_at")
             .eq("session_id", session_id)
             .execute()
         )
@@ -127,10 +160,14 @@ def lock_seats_atomic(supabase, movie_id, movie_title, show_date, show_time, ses
             ):
                 if row.get("id") is not None:
                     supabase.table("seat_locks").delete().eq("id", row["id"]).execute()
+            elif preserved_expiry_dt and row.get("id") is not None:
+                row_dt = _parse_iso_utc(row.get("expires_at"))
+                if row_dt is None or row_dt > final_expiry_dt:
+                    supabase.table("seat_locks").update({"expires_at": final_expiry_iso}).eq("id", row["id"]).execute()
     except Exception as cleanup_err:
         logger.warning("Other-show lock cleanup warning: %r", cleanup_err)
 
-    return True, []
+    return True, [], final_expiry_iso
 
 
 def verify_active_locks(supabase, movie_id, show_date, show_time, session_id, seats):
