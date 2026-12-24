@@ -1002,3 +1002,242 @@ def test_cancellation_cutoff_gate_rejection_and_report_excludes_cancelled(env):
     assert admin_cancel.status_code == 200
     assert b"has been cancelled" in admin_cancel.data
     assert next(b for b in db.tables["bookings"] if b["ticket_id"] == "TJP-AC000001")["status"] == "cancelled"
+
+
+def test_gemini_model_filter_excludes_deprecated_and_image_models():
+    from services.ai_service import DEFAULT_CANDIDATE_MODELS, _is_valid_chat_model
+
+    assert "gemini-3.5-flash-lite" in DEFAULT_CANDIDATE_MODELS
+    assert "gemini-3.8-flash" in DEFAULT_CANDIDATE_MODELS
+    assert "gemini-flash-latest" not in DEFAULT_CANDIDATE_MODELS
+    assert not any(m.startswith(("gemini-2.0", "gemini-2.5")) for m in DEFAULT_CANDIDATE_MODELS)
+
+    assert _is_valid_chat_model("gemini-3.8-flash") is True
+    assert _is_valid_chat_model("models/gemini-3.5-flash-lite") is True
+    assert _is_valid_chat_model("gemini-2.5-flash") is False
+    assert _is_valid_chat_model("gemini-2.5-pro") is False
+    assert _is_valid_chat_model("gemini-2.0-flash") is False
+    assert _is_valid_chat_model("gemini-2.5-flash-image") is False
+    assert _is_valid_chat_model("gemini-3.5-flash-image-preview") is False
+    assert _is_valid_chat_model("gemini-3.5-flash-tts") is False
+
+
+def test_started_shows_hidden_not_struck_out_on_home(env):
+    _, _, client = env
+    home = client.get("/")
+    assert home.status_code == 200
+    assert b"slot-btn started" not in home.data
+    assert b'aria-disabled="true"' not in home.data
+
+
+def test_admin_hidden_from_public_nav_and_unlockable_via_lumiere(env):
+    _, _, client = env
+    home_html = client.get("/").data
+    # Public navbar hides Admin and Gate Scanner links
+    assert b'href="/bookings"' not in home_html
+    assert b'href="/scan"' not in home_html
+
+    csrf = _extract_csrf(home_html)
+
+    # Asking Lumière for admin returns inline password prompt (never calls Gemini)
+    prompt_res = client.post(
+        "/api/ai-concierge",
+        json={"message": "open admin panel"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert prompt_res.status_code == 200
+    prompt_data = prompt_res.get_json()
+    assert prompt_data["action"] == "prompt_admin_password"
+
+    # Wrong passcode returns 401
+    bad = client.post(
+        "/api/admin-unlock",
+        json={"passcode": "wrong-pass"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert bad.status_code == 401
+
+    # Right passcode unlocks session, rotates CSRF, and returns /bookings redirect
+    ok = client.post(
+        "/api/admin-unlock",
+        json={"passcode": "ledger-pass"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert ok.status_code == 200
+    ok_data = ok.get_json()
+    assert ok_data["success"] is True
+    assert ok_data["redirect"] == "/bookings"
+    assert ok_data["csrf_token"]
+
+    # Now Admin & Gate Scanner links appear in navbar
+    authed_home = client.get("/").data
+    assert b'href="/bookings"' in authed_home
+    assert b'href="/scan"' in authed_home
+
+    # Asking Lumière again while already unlocked returns direct links instead of password prompt
+    csrf2 = ok_data["csrf_token"]
+    already = client.post(
+        "/api/ai-concierge",
+        json={"message": "admin"},
+        headers={"X-CSRF-Token": csrf2},
+    )
+    assert already.status_code == 200
+    assert "action" not in already.get_json()
+    assert "/bookings" in already.get_json()["reply"]
+
+    # Locking via Lumière clears session, rotates CSRF, and redirects home
+    locked = client.post(
+        "/api/ai-concierge",
+        json={"message": "please lock admin panel"},
+        headers={"X-CSRF-Token": csrf2},
+    )
+    assert locked.status_code == 200
+    locked_data = locked.get_json()
+    assert locked_data["redirect"] == "/"
+    assert locked_data["csrf_token"]
+    locked_home = client.get("/").data
+    assert b'href="/bookings"' not in locked_home
+    assert b'href="/scan"' not in locked_home
+
+    # Natural/polite unlock phrasing triggers prompt, unrelated question does not
+    csrf3 = locked_data["csrf_token"]
+    for phrase in ("please open admin", "can I access the admin panel?", "hey lumiere, take me to admin"):
+        r = client.post("/api/ai-concierge", json={"message": phrase}, headers={"X-CSRF-Token": csrf3})
+        assert r.status_code == 200
+        assert r.get_json().get("action") == "prompt_admin_password"
+
+    unrelated = client.post(
+        "/api/ai-concierge",
+        json={"message": "is there an admin fee?"},
+        headers={"X-CSRF-Token": csrf3},
+    )
+    assert unrelated.status_code == 200
+    assert unrelated.get_json().get("action") != "prompt_admin_password"
+
+
+def test_admin_lock_button_redirects_home_and_lists_registered_accounts(env):
+    _, db, client = env
+    secret_hash = "scrypt:32768:8:1$secret$hashvalue123"
+    db.tables["users"].append({
+        "id": "user-1",
+        "name": "Aarav Sharma",
+        "email": "aarav@example.com",
+        "password_hash": secret_hash,
+        "created_at": "2026-12-23T09:15:00+00:00",
+    })
+    db.tables["bookings"].extend([
+        {
+            "ticket_id": "TJP-AA000001", "user_id": "user-1", "name": "Aarav Sharma",
+            "email": "aarav@example.com", "movie_id": 0, "movie": "Odyssey (IMAX)",
+            "show_date": _tomorrow_iso(), "show_time": "04:00 PM", "seats": "A1",
+            "total_price": 650.0, "status": "confirmed",
+            "created_at": "2026-12-23T10:00:00+00:00",
+        },
+        {
+            "ticket_id": "TJP-AA000002", "user_id": "user-1", "name": "Aarav Sharma",
+            "email": "aarav@example.com", "movie_id": 0, "movie": "Odyssey (IMAX)",
+            "show_date": _tomorrow_iso(), "show_time": "07:30 PM", "seats": "A2",
+            "total_price": 650.0, "status": "cancelled",
+            "cancelled_at": "2026-12-23T11:00:00+00:00",
+            "created_at": "2026-12-23T10:30:00+00:00",
+        },
+    ])
+
+    # Locked /bookings does not expose registered account data
+    locked_page = client.get("/bookings")
+    assert b"aarav@example.com" not in locked_page.data
+    csrf = _extract_csrf(locked_page.data)
+
+    # Unlock via ledger form -> sees account, booking counts (1 active / 2 total), and NO password hash
+    authed = client.post(
+        "/bookings",
+        data={"csrf_token": csrf, "action": "authenticate", "admin_pass": "ledger-pass"},
+        follow_redirects=True,
+    )
+    assert authed.status_code == 200
+    assert b"Registered Accounts" in authed.data
+    assert b"Aarav Sharma" in authed.data
+    assert b"aarav@example.com" in authed.data
+    assert b"2026-12-23" in authed.data
+    assert secret_hash.encode() not in authed.data
+
+    # Clicking Lock redirects to home page (/)
+    logout_res = client.post(
+        "/bookings",
+        data={"csrf_token": csrf, "action": "logout"},
+        follow_redirects=False,
+    )
+    assert logout_res.status_code in (301, 302)
+    assert logout_res.headers["Location"].endswith("/")
+
+
+def test_ai_context_omits_started_shows_and_home_links_tomorrow(env, monkeypatch):
+    import sys
+    import types as pytypes
+
+    _, db, client = env
+    now_ist = datetime.now(IST)
+    if now_ist.hour == 0 and now_ist.minute < 5:
+        pytest.skip("Too close to midnight IST for 12:01 AM started-show check")
+
+    # Configure a movie whose only show today (12:01 AM) has already started
+    db.tables["movies"] = [{
+        "id": 99,
+        "title": "Early Bird Classic",
+        "screen": "Screen 1 • IMAX",
+        "price": 400.0,
+        "poster_url": "https://example.com/poster.jpg",
+        "trailer_url": "",
+        "is_active": True,
+    }]
+    db.tables["showtimes"] = [{
+        "movie_id": 99,
+        "show_time": "12:01 AM",
+        "is_active": True,
+    }]
+
+    home = client.get("/")
+    assert home.status_code == 200
+    assert b"No remaining shows today" in home.data
+    assert b"Book tomorrow" in home.data
+    assert f"date={_tomorrow_iso()}".encode() in home.data
+
+    captured = {}
+
+    class _FakeConfig:
+        def __init__(self, system_instruction=None, **kwargs):
+            self.system_instruction = system_instruction
+
+    fake_types = pytypes.SimpleNamespace(GenerateContentConfig=_FakeConfig)
+    fake_genai = pytypes.SimpleNamespace(types=fake_types)
+    fake_google = pytypes.SimpleNamespace(genai=fake_genai)
+    monkeypatch.setitem(sys.modules, "google", fake_google)
+    monkeypatch.setitem(sys.modules, "google.genai", fake_genai)
+    monkeypatch.setitem(sys.modules, "google.genai.types", fake_types)
+
+    class _FakeResp:
+        text = "Please choose tomorrow's screening."
+
+    class _FakeModels:
+        def generate_content(self, model, contents, config):
+            captured["system_instruction"] = config.system_instruction
+            return _FakeResp()
+
+    class _FakeGemini:
+        models = _FakeModels()
+
+    catalog = [{**db.tables["movies"][0], "times": ["12:01 AM"]}]
+    reply = build_concierge_reply(
+        "What times for Early Bird Classic?",
+        gemini_client=_FakeGemini(),
+        candidate_models=["gemini-3.5-flash-lite"],
+        supabase=db,
+        ist_zone=IST,
+        total_seats_per_show=442,
+        movies=catalog,
+    )
+    assert "tomorrow" in reply
+    assert "12:01 AM" not in captured["system_instruction"]
+    assert "(started)" not in captured["system_instruction"]
+    assert "No remaining shows today" in captured["system_instruction"]
+

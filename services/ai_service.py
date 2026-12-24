@@ -11,19 +11,59 @@ from services.supabase_service import get_booked_seat_counts_by_date
 
 logger = logging.getLogger(__name__)
 
+# Current Gemini chat models (older 2.0 / 2.5 models return 404 for new keys)
 DEFAULT_CANDIDATE_MODELS = [
-    "gemini-flash-latest",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.5-flash",
 ]
+
+EXCLUDED_MODEL_SUBSTRINGS = (
+    "tts",
+    "audio",
+    "embed",
+    "imagen",
+    "image",
+    "vision",
+    "veo",
+    "aqa",
+    "bison",
+    "learnlm",
+    "robotics",
+    "computer-use",
+)
+DEPRECATED_MODEL_PREFIXES = ("gemini-1.", "gemini-2.0", "gemini-2.5")
 
 SAFE_BOOKING_LINK_RE = re.compile(r"\[BOOK:(\d+):([^\]\r\n]{1,20})\]")
 GREETING_RE = re.compile(r"\b(hi|hello|hey|greetings)\b", re.IGNORECASE)
 
 
+def _is_valid_chat_model(model_obj_or_name):
+    """Return True if a Gemini model is a supported text-chat flash/pro model."""
+    if isinstance(model_obj_or_name, str):
+        name = model_obj_or_name.replace("models/", "").strip()
+        supported = None
+    else:
+        name = getattr(model_obj_or_name, "name", "").replace("models/", "").strip()
+        supported = getattr(model_obj_or_name, "supported_actions", None)
+
+    if not name:
+        return False
+    lower = name.lower()
+    if lower.startswith(DEPRECATED_MODEL_PREFIXES):
+        return False
+    if any(bad in lower for bad in EXCLUDED_MODEL_SUBSTRINGS):
+        return False
+    if "flash" not in lower and "pro" not in lower:
+        return False
+    if supported is not None and "generateContent" not in supported:
+        return False
+    return True
+
+
 def init_gemini_client(api_key):
-    """Initialize Gemini client and discover available flash/pro models."""
+    """Initialize Gemini client and discover available text-chat flash/pro models."""
     models = list(DEFAULT_CANDIDATE_MODELS)
     if not api_key:
         return None, models
@@ -34,12 +74,10 @@ def init_gemini_client(api_key):
         client = genai.Client(api_key=api_key)
         try:
             for m in client.models.list():
-                name = getattr(m, "name", "").replace("models/", "")
-                lower = name.lower()
-                if any(bad in lower for bad in ["tts", "audio", "embed", "imagen", "vision-preview"]):
-                    continue
-                if ("flash" in lower or "pro" in lower) and name not in models:
+                name = getattr(m, "name", "").replace("models/", "").strip()
+                if _is_valid_chat_model(m) and name not in models:
                     models.append(name)
+            logger.info("Active Gemini concierge candidate models: %s", models)
         except Exception as list_err:
             logger.warning("Could not query Gemini model list: %r", list_err)
         return client, models
@@ -88,13 +126,13 @@ def build_concierge_reply(
         timing_breakdown = []
         for t in m.get("times", []):
             if is_show_started(show_date, t, ist_zone, now_ist=now_ist):
-                timing_breakdown.append(f"{t} (started)")
                 continue
             key = f"{m_id}_{t.strip().lower()}"
             available = max(0, total_seats_per_show - booked_counts.get(key, 0))
             timing_breakdown.append(f"{t} ({available} seats left)")
+        schedule_text = "; ".join(timing_breakdown) if timing_breakdown else "No remaining shows today"
         movie_context.append(
-            f"- id={m_id} | {m['title']} | {m['screen']} | Rs. {m['price']:.0f} | Showtimes: {'; '.join(timing_breakdown)}"
+            f"- id={m_id} | {m['title']} | {m['screen']} | Rs. {m['price']:.0f} | Showtimes: {schedule_text}"
         )
 
     menu_items_desc = ", ".join(item["name"] for item in FOOD_MENU.values())
@@ -125,7 +163,7 @@ INSTRUCTIONS:
         try:
             from google.genai import types
 
-            for model_name in candidate_models:
+            for model_name in list(candidate_models):
                 try:
                     response = gemini_client.models.generate_content(
                         model=model_name,
@@ -137,6 +175,10 @@ INSTRUCTIONS:
                         ),
                     )
                     if response and response.text:
+                        # Promote the working model to the front to avoid repeated warnings on later chats
+                        if candidate_models and candidate_models[0] != model_name and model_name in candidate_models:
+                            candidate_models.remove(model_name)
+                            candidate_models.insert(0, model_name)
                         return sanitize_ai_reply(response.text)
                 except Exception as g_err:
                     logger.warning("Concierge model %s failed: %r", model_name, g_err)

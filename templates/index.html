@@ -96,16 +96,27 @@
                     <h3 class="film-title">{{ movie.title }}</h3>
                     <span class="film-screen">{{ movie.screen }}</span>
                     <div class="showtime-row" role="group" aria-label="Showtimes for {{ movie.title }}">
+                        {% set ns = namespace(upcoming_count=0) %}
                         {% for time in movie.times %}
-                            {% set is_started = (movie.id ~ '|' ~ time) in started_show_keys %}
-                            {% if is_started %}
-                                <span class="slot-btn started" title="Show already started" aria-disabled="true">{{ time }}</span>
-                            {% else %}
+                            {% if (movie.id ~ '|' ~ time) not in started_show_keys %}
+                                {% set ns.upcoming_count = ns.upcoming_count + 1 %}
                                 <a href="{{ url_for('customer.select_seats', movie_id=movie.id, time=time, date=selected_date) }}" class="slot-btn">
                                     {{ time }}
                                 </a>
                             {% endif %}
                         {% endfor %}
+                        {% if ns.upcoming_count == 0 %}
+                            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                                <span class="muted-copy mono" style="font-size: 0.74rem;">
+                                    {% if booking_dates and selected_date == booking_dates[0].iso %}No remaining shows today{% else %}No remaining shows{% endif %}
+                                </span>
+                                {% if booking_dates and booking_dates|length > 1 and selected_date == booking_dates[0].iso %}
+                                    <a href="{{ url_for('customer.index', date=booking_dates[1].iso) }}#now-showing" class="slot-btn">
+                                        Book tomorrow →
+                                    </a>
+                                {% endif %}
+                            </div>
+                        {% endif %}
                     </div>
                 </div>
             </article>
