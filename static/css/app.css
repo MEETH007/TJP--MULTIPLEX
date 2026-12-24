@@ -2022,3 +2022,27 @@ input[type="password"]:focus {
     }
     .ticket-head, .ticket-head h1, .ticket-field-val { color: #000; }
 }
+
+/* Inline Admin Unlock Prompt inside Lumière chat */
+.concierge-auth-form {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.concierge-auth-form input[type="password"] {
+    flex: 1;
+    padding: 8px 10px;
+    font-size: 0.82rem;
+    border-radius: var(--radius-xs);
+}
+
+.concierge-auth-form button {
+    padding: 0 12px;
+    font-size: 0.78rem;
+}
+
+.concierge-auth-status {
+    font-size: 0.76rem;
+    margin-top: 6px;
+}

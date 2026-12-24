@@ -1020,3 +1020,67 @@ def test_gemini_model_filter_excludes_deprecated_and_image_models():
     assert _is_valid_chat_model("gemini-2.5-flash-image") is False
     assert _is_valid_chat_model("gemini-3.5-flash-image-preview") is False
     assert _is_valid_chat_model("gemini-3.5-flash-tts") is False
+
+
+def test_started_shows_hidden_not_struck_out_on_home(env):
+    _, _, client = env
+    home = client.get("/")
+    assert home.status_code == 200
+    assert b"slot-btn started" not in home.data
+    assert b'aria-disabled="true"' not in home.data
+
+
+def test_admin_hidden_from_public_nav_and_unlockable_via_lumiere(env):
+    _, _, client = env
+    home_html = client.get("/").data
+    # Public navbar hides Admin and Gate Scanner links
+    assert b'href="/bookings"' not in home_html
+    assert b'href="/scan"' not in home_html
+
+    csrf = _extract_csrf(home_html)
+
+    # Asking Lumière for admin returns inline password prompt (never calls Gemini)
+    prompt_res = client.post(
+        "/api/ai-concierge",
+        json={"message": "open admin panel"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert prompt_res.status_code == 200
+    prompt_data = prompt_res.get_json()
+    assert prompt_data["action"] == "prompt_admin_password"
+
+    # Wrong passcode returns 401
+    bad = client.post(
+        "/api/admin-unlock",
+        json={"passcode": "wrong-pass"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert bad.status_code == 401
+
+    # Right passcode unlocks session, rotates CSRF, and returns /bookings redirect
+    ok = client.post(
+        "/api/admin-unlock",
+        json={"passcode": "ledger-pass"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert ok.status_code == 200
+    ok_data = ok.get_json()
+    assert ok_data["success"] is True
+    assert ok_data["redirect"] == "/bookings"
+    assert ok_data["csrf_token"]
+
+    # Now Admin & Gate Scanner links appear in navbar
+    authed_home = client.get("/").data
+    assert b'href="/bookings"' in authed_home
+    assert b'href="/scan"' in authed_home
+
+    # Asking Lumière again while already unlocked returns direct links instead of password prompt
+    csrf2 = ok_data["csrf_token"]
+    already = client.post(
+        "/api/ai-concierge",
+        json={"message": "admin"},
+        headers={"X-CSRF-Token": csrf2},
+    )
+    assert already.status_code == 200
+    assert "action" not in already.get_json()
+    assert "/bookings" in already.get_json()["reply"]

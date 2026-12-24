@@ -32,8 +32,10 @@
                 {% else %}
                     <a href="{{ url_for('auth.login') }}" class="nav-link {% if request.endpoint in ('auth.login', 'auth.register') %}active{% endif %}">Sign In</a>
                 {% endif %}
-                <a href="{{ url_for('admin.scan_ticket') }}" class="nav-link {% if request.endpoint == 'admin.scan_ticket' %}active{% endif %}">Gate Scanner</a>
-                <a href="{{ url_for('admin.view_bookings') }}" class="nav-link nav-link-accent {% if request.endpoint == 'admin.view_bookings' %}active{% endif %}">Admin</a>
+                {% if session.get('admin_unlocked') %}
+                    <a href="{{ url_for('admin.scan_ticket') }}" class="nav-link {% if request.endpoint == 'admin.scan_ticket' %}active{% endif %}">Gate Scanner</a>
+                    <a href="{{ url_for('admin.view_bookings') }}" class="nav-link nav-link-accent {% if request.endpoint == 'admin.view_bookings' %}active{% endif %}">Admin</a>
+                {% endif %}
             </nav>
         </div>
     </header>

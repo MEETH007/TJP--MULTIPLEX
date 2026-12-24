@@ -96,16 +96,18 @@
                     <h3 class="film-title">{{ movie.title }}</h3>
                     <span class="film-screen">{{ movie.screen }}</span>
                     <div class="showtime-row" role="group" aria-label="Showtimes for {{ movie.title }}">
+                        {% set ns = namespace(upcoming_count=0) %}
                         {% for time in movie.times %}
-                            {% set is_started = (movie.id ~ '|' ~ time) in started_show_keys %}
-                            {% if is_started %}
-                                <span class="slot-btn started" title="Show already started" aria-disabled="true">{{ time }}</span>
-                            {% else %}
+                            {% if (movie.id ~ '|' ~ time) not in started_show_keys %}
+                                {% set ns.upcoming_count = ns.upcoming_count + 1 %}
                                 <a href="{{ url_for('customer.select_seats', movie_id=movie.id, time=time, date=selected_date) }}" class="slot-btn">
                                     {{ time }}
                                 </a>
                             {% endif %}
                         {% endfor %}
+                        {% if ns.upcoming_count == 0 %}
+                            <span class="muted-copy mono" style="font-size: 0.74rem;">No remaining shows today</span>
+                        {% endif %}
                     </div>
                 </div>
             </article>
