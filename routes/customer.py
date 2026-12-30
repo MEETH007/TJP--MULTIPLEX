@@ -1,6 +1,7 @@
 """Customer booking flow routes."""
 
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
@@ -22,6 +23,7 @@ from data import (
 from services.email_service import build_signed_receipt_url, send_customer_ticket_email_async
 from services.security import (
     get_ticket_signature,
+    login_required,
     sign_ticket_id,
     verify_ticket_receipt_signature,
 )
@@ -32,6 +34,7 @@ from services.supabase_service import (
     verify_active_locks,
 )
 
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 logger = logging.getLogger(__name__)
 customer_bp = Blueprint("customer", __name__)
 
@@ -89,6 +92,7 @@ def index():
 
 @customer_bp.route("/select-seats", defaults={"show_id": None})
 @customer_bp.route("/select-seats/<int:show_id>")
+@login_required
 def select_seats(show_id):
     movies = _get_catalog()
     shows = get_all_shows(movies)
@@ -156,6 +160,7 @@ def select_seats(show_id):
 
 
 @customer_bp.route("/food-and-snacks", methods=["GET", "POST"])
+@login_required
 def food_and_snacks():
     """Show concessions & guest details strictly using the server-locked active_hold."""
     active_hold = session.get("active_hold")
@@ -218,6 +223,7 @@ def food_and_snacks():
 
 
 @customer_bp.route("/confirm-booking", methods=["POST"])
+@login_required
 def confirm_booking():
     user_sid = get_session_id()
     checkout_token = request.form.get("checkout_token", "").strip()
@@ -262,8 +268,17 @@ def confirm_booking():
         price_per_seat = float(active_hold.get("price_per_seat", 0.0))
         ticket_total = round(price_per_seat * len(selected_seats), 2)
 
-    customer_name = (request.form.get("name", "").strip() or active_hold.get("guest_name", "") or "Guest")[:120]
-    customer_email = (request.form.get("email", "").strip() or active_hold.get("guest_email", ""))[:160]
+    raw_name = request.form.get("name", "") or active_hold.get("guest_name", "") or session.get("user_name", "")
+    raw_email = request.form.get("email", "") or active_hold.get("guest_email", "") or session.get("user_email", "")
+    customer_name = "".join(ch for ch in str(raw_name) if ord(ch) >= 32 and ord(ch) != 127).strip()[:120]
+    customer_email = "".join(ch for ch in str(raw_email) if ord(ch) >= 32 and ord(ch) != 127).strip().lower()[:160]
+
+    if len(customer_name) < 2:
+        flash("Please enter a valid full name (at least 2 characters).")
+        return redirect(url_for("customer.food_and_snacks"))
+    if not EMAIL_RE.match(customer_email):
+        flash("Please enter a valid email address to receive your pass.")
+        return redirect(url_for("customer.food_and_snacks"))
 
     food_total, food_items_desc = calculate_server_food_total(
         request.form, max_qty=current_app.config["MAX_FOOD_QTY_PER_ITEM"]

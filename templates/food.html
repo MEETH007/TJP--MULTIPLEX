@@ -49,12 +49,6 @@
                 <span class="demo-pill">Demo — No Real Payment</span>
             </div>
 
-            {% if not session.get('user_id') %}
-                <p class="muted-copy" style="font-size: 0.82rem; margin-bottom: 16px;">
-                    Checking out as guest. <a href="{{ url_for('auth.login', next=url_for('customer.food_and_snacks')) }}" style="color: var(--brass-bright); text-decoration: underline;">Sign in</a> to save this pass and enable self-serve cancellation.
-                </p>
-            {% endif %}
-
             <div style="display: flex; flex-direction: column; gap: 14px;">
                 <div class="field-group">
                     <label class="field-label" for="guest_name">Primary Guest Name</label>

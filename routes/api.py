@@ -63,6 +63,17 @@ def healthz():
 @api_bp.route("/api/lock-seats", methods=["POST"])
 @limiter.limit(lambda: current_app.config["RATELIMIT_LOCK_SEATS"])
 def api_lock_seats():
+    if not session.get("user_id"):
+        return (
+            jsonify({
+                "success": False,
+                "auth_required": True,
+                "login_url": "/login",
+                "message": "Please sign in or create an account to hold seats and book tickets.",
+            }),
+            401,
+        )
+
     data, err_resp = _get_json_object()
     if err_resp is not None:
         return err_resp

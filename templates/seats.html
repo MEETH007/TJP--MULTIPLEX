@@ -428,6 +428,10 @@
             const data = await res.json();
             if (res.ok && data.success) {
                 document.getElementById('booking-form').submit();
+            } else if (res.status === 401 && data.login_url) {
+                alert(data.message || "Please sign in to book tickets.");
+                const next = encodeURIComponent(window.location.pathname + window.location.search);
+                window.location.href = `${data.login_url}?next=${next}`;
             } else {
                 alert(data.message || "Failed to hold seats. Please refresh and try again.");
                 btn.disabled = false;
