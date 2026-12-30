@@ -387,6 +387,13 @@ def _extract_checkout_token(html_bytes):
     return m.group(1).decode("utf-8")
 
 
+def _sign_in(client, user_id="test-user", name="Test Guest", email="guest@example.com"):
+    with client.session_transaction() as sess:
+        sess["user_id"] = user_id
+        sess["user_name"] = name
+        sess["user_email"] = email
+
+
 def test_seat_map_includes_row_i_and_total_442():
     assert len(VALID_SEATS) == 442
     assert "I1" in VALID_SEATS
@@ -442,6 +449,7 @@ def test_healthz_and_all_pages_render_with_prebook_dates(env):
     assert b"Odyssey (IMAX)" in home.data
     assert b"Demo mode" in home.data
 
+    _sign_in(client)
     seats = client.get(f"/select-seats?movie_id=0&time=09:30%20AM&date={tomorrow}")
     assert seats.status_code == 200
     assert b'data-seat="I10"' in seats.data
@@ -455,6 +463,7 @@ def test_healthz_and_all_pages_render_with_prebook_dates(env):
 
 def test_past_shows_rejected_across_booking_flow(env):
     _, db, client = env
+    _sign_in(client)
     csrf = _extract_csrf(client.get("/").data)
 
     # Yesterday date rejected on /select-seats and /api/lock-seats
@@ -495,6 +504,7 @@ def test_past_shows_rejected_across_booking_flow(env):
 
 def test_single_visitor_lock_releases_previous_show_holds(env):
     _, db, client = env
+    _sign_in(client)
     csrf = _extract_csrf(client.get("/").data)
     tomorrow = _tomorrow_iso()
 
@@ -528,6 +538,7 @@ def test_csrf_protection_enforced(env):
 
 def test_lock_seats_validation_returns_400_and_row_i_succeeds(env):
     _, db, client = env
+    _sign_in(client)
     csrf = _extract_csrf(client.get("/").data)
     tomorrow = _tomorrow_iso()
 
@@ -558,6 +569,8 @@ def test_lock_seats_validation_returns_400_and_row_i_succeeds(env):
 def test_seat_lock_conflict_returns_409(env):
     app, _, client1 = env
     client2 = app.test_client()
+    _sign_in(client1, user_id="u1", email="u1@example.com")
+    _sign_in(client2, user_id="u2", email="u2@example.com")
     tomorrow = _tomorrow_iso()
 
     csrf1 = _extract_csrf(client1.get("/").data)
@@ -577,6 +590,7 @@ def test_full_checkout_idempotent_double_click_demo_labels_and_receipt_ownership
     app, db, client = env
     stranger = app.test_client()
     tomorrow = _tomorrow_iso()
+    _sign_in(client, user_id="meeth-1", name="Meeth", email="meeth@example.com")
     csrf = _extract_csrf(client.get(f"/select-seats/0?date={tomorrow}").data)
 
     # Select I5 (Front Classic Rs. 450) + F5 (Mid Elite Rs. 650) = Rs. 1,100 on IMAX
@@ -632,6 +646,7 @@ def test_full_checkout_idempotent_double_click_demo_labels_and_receipt_ownership
 
 def test_checkout_fallback_rolls_back_orphan_booking_when_rpc_absent(env):
     _, db, client = env
+    _sign_in(client)
     tomorrow = _tomorrow_iso()
     db.has_confirm_rpc = False
     csrf = _extract_csrf(client.get("/").data)
@@ -645,7 +660,7 @@ def test_checkout_fallback_rolls_back_orphan_booking_when_rpc_absent(env):
     db.fail_booking_seats_insert = True
     resp = client.post(
         "/confirm-booking",
-        data={"csrf_token": csrf, "name": "Test", "email": "test@example.com"},
+        data={"csrf_token": csrf, "name": "Test Guest", "email": "test@example.com"},
         follow_redirects=True,
     )
     assert resp.status_code == 200
@@ -685,11 +700,12 @@ def test_gate_scanner_checks_dates_atomic_checkin_and_signature(env):
     ])
 
     csrf = _extract_csrf(client.get("/bookings").data)
-    client.post(
+    authed_page = client.post(
         "/bookings",
         data={"csrf_token": csrf, "action": "authenticate", "admin_pass": "ledger-pass"},
         follow_redirects=True,
     )
+    csrf = _extract_csrf(authed_page.data)
 
     # Old 2020 ticket rejected as EXPIRED
     r_old = client.post("/scan", data={"csrf_token": csrf, "ticket_id": tid_old})
@@ -989,11 +1005,12 @@ def test_cancellation_cutoff_gate_rejection_and_report_excludes_cancelled(env):
 
     # Gate scanner blocks cancelled ticket
     csrf = _extract_csrf(client.get("/bookings").data)
-    client.post(
+    authed_page = client.post(
         "/bookings",
         data={"csrf_token": csrf, "action": "authenticate", "admin_pass": "ledger-pass"},
         follow_redirects=True,
     )
+    csrf = _extract_csrf(authed_page.data)
     scan = client.post("/scan", data={"csrf_token": csrf, "ticket_id": "TJP-CA000001"})
     assert b"Booking Cancelled" in scan.data
     assert b"Pass Verified" not in scan.data
@@ -1168,9 +1185,10 @@ def test_admin_lock_button_redirects_home_and_lists_registered_accounts(env):
     assert secret_hash.encode() not in authed.data
 
     # Clicking Lock redirects to home page (/)
+    csrf_authed = _extract_csrf(authed.data)
     logout_res = client.post(
         "/bookings",
-        data={"csrf_token": csrf, "action": "logout"},
+        data={"csrf_token": csrf_authed, "action": "logout"},
         follow_redirects=False,
     )
     assert logout_res.status_code in (301, 302)
@@ -1349,6 +1367,7 @@ def test_proxy_fix_separates_rate_limits_by_client_ip(env):
 
 def test_non_dict_json_payloads_return_400_instead_of_500(env):
     _, _, client = env
+    _sign_in(client)
     csrf = _extract_csrf(client.get("/").data)
     for path in ("/api/lock-seats", "/api/admin-unlock", "/api/ai-concierge"):
         for payload in (["bad"], "not-an-object", 123):
@@ -1358,6 +1377,7 @@ def test_non_dict_json_payloads_return_400_instead_of_500(env):
 
 def test_relocking_seats_preserves_hold_timer(env):
     _, db, client = env
+    _sign_in(client)
     tomorrow = _tomorrow_iso()
     csrf = _extract_csrf(client.get("/").data)
 
@@ -1447,6 +1467,7 @@ def test_tiered_pricing_tiers_home_cards_footer_and_block_autopick(env):
         assert get_seat_tier(f"{r}5") == "Elite"
 
     odyssey, doomsday, spidey, dune, encore = MOVIES[0], MOVIES[1], MOVIES[2], MOVIES[3], MOVIES[4]
+    assert doomsday["title"] == "Avengers Doomsday"
     assert (odyssey["classic_price"], odyssey["elite_price"]) == (450.0, 650.0)
     assert (dune["classic_price"], dune["elite_price"]) == (450.0, 650.0)
     assert (doomsday["classic_price"], doomsday["elite_price"]) == (200.0, 350.0)
@@ -1460,6 +1481,7 @@ def test_tiered_pricing_tiers_home_cards_footer_and_block_autopick(env):
     assert b"film-price-tag" not in home.data
     assert b"All rights reserved." in home.data
 
+    _sign_in(client)
     seats_page = client.get(f"/select-seats/0?date={_tomorrow_iso()}")
     assert seats_page.status_code == 200
     assert b"Classic Tier" in seats_page.data
@@ -1467,5 +1489,106 @@ def test_tiered_pricing_tiers_home_cards_footer_and_block_autopick(env):
     assert b"Rs. 450" in seats_page.data
     assert b"Rs. 650" in seats_page.data
     assert b"rowEl.querySelectorAll('.seat-block')" in seats_page.data
+
+
+def test_booking_requires_login_and_redirects_back_after_signin(env):
+    from werkzeug.security import generate_password_hash
+
+    _, db, client = env
+    tomorrow = _tomorrow_iso()
+
+    # Unauthenticated visitor is redirected to /login?next=... on /select-seats
+    r_seats = client.get(f"/select-seats/0?date={tomorrow}", follow_redirects=False)
+    assert r_seats.status_code == 302
+    assert "/login" in r_seats.headers["Location"]
+    assert "next=" in r_seats.headers["Location"]
+
+    # Unauthenticated POST /api/lock-seats returns 401 auth_required
+    csrf = _extract_csrf(client.get("/").data)
+    r_lock = client.post(
+        "/api/lock-seats",
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["F5"]},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r_lock.status_code == 401
+    assert r_lock.get_json()["auth_required"] is True
+
+    # Unauthenticated /food-and-snacks and /confirm-booking redirect to /login
+    assert "/login" in client.get("/food-and-snacks", follow_redirects=False).headers["Location"]
+    assert "/login" in client.post("/confirm-booking", data={"csrf_token": csrf}, follow_redirects=False).headers["Location"]
+
+    # Signing in with next redirects straight back to the chosen screening
+    db.tables["users"].append({
+        "id": "u-book",
+        "name": "Meeth",
+        "email": "book@example.com",
+        "password_hash": generate_password_hash("password123"),
+    })
+    login_res = client.post(
+        "/login",
+        data={
+            "csrf_token": csrf,
+            "email": "book@example.com",
+            "password": "password123",
+            "next": f"/select-seats/0?date={tomorrow}",
+        },
+        follow_redirects=False,
+    )
+    assert login_res.status_code == 302
+    assert login_res.headers["Location"].endswith(f"/select-seats/0?date={tomorrow}")
+
+
+def test_cookie_consent_banner_renders_on_home(env):
+    _, _, client = env
+    home = client.get("/")
+    assert home.status_code == 200
+    assert b'id="cookie-banner"' in home.data
+    assert b"Accept Cookies" in home.data
+    assert b"Essential Only" in home.data
+    assert b"tjp_cookie_consent" in home.data
+
+
+def test_checkout_validates_name_and_email_server_side(env):
+    _, db, client = env
+    _sign_in(client, user_id="u-val", name="", email="")
+    tomorrow = _tomorrow_iso()
+    csrf = _extract_csrf(client.get("/").data)
+
+    assert client.post(
+        "/api/lock-seats",
+        json={"show_id": 0, "show_date": tomorrow, "seats": ["F5"]},
+        headers={"X-CSRF-Token": csrf},
+    ).status_code == 200
+
+    bad_email = client.post(
+        "/confirm-booking",
+        data={"csrf_token": csrf, "name": "Meeth", "email": "not-an-email"},
+        follow_redirects=False,
+    )
+    assert bad_email.status_code == 302
+    assert "/food-and-snacks" in bad_email.headers["Location"]
+    assert db.tables["bookings"] == []
+
+    bad_name = client.post(
+        "/confirm-booking",
+        data={"csrf_token": csrf, "name": "A", "email": "meeth@example.com"},
+        follow_redirects=False,
+    )
+    assert bad_name.status_code == 302
+    assert "/food-and-snacks" in bad_name.headers["Location"]
+    assert db.tables["bookings"] == []
+
+
+def test_admin_form_unlock_rotates_csrf_token(env):
+    _, _, client = env
+    old_csrf = _extract_csrf(client.get("/bookings").data)
+    authed = client.post(
+        "/bookings",
+        data={"csrf_token": old_csrf, "action": "authenticate", "admin_pass": "ledger-pass"},
+        follow_redirects=True,
+    )
+    new_csrf = _extract_csrf(authed.data)
+    assert new_csrf != old_csrf
+
 
 

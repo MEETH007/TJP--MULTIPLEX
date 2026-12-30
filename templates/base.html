@@ -101,6 +101,50 @@
     </div>
     {% endblock %}
 
+    <div id="cookie-banner" class="cookie-banner" role="region" aria-label="Cookie consent" hidden>
+        <div class="cookie-banner-copy">
+            <strong>We use essential cookies</strong>
+            <span>TJP Cinema uses cookies to keep you signed in, secure forms with CSRF protection, and preserve your 7-minute seat hold. No third-party ad tracking.</span>
+        </div>
+        <div class="cookie-banner-actions">
+            <button type="button" class="btn btn-sm" id="cookie-accept-btn">Accept Cookies</button>
+            <button type="button" class="btn btn-outline btn-sm" id="cookie-essential-btn">Essential Only</button>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const KEY = "tjp_cookie_consent";
+            const banner = document.getElementById("cookie-banner");
+            if (!banner) return;
+
+            function getSaved() {
+                try {
+                    const ls = localStorage.getItem(KEY);
+                    if (ls) return ls;
+                } catch (e) {}
+                const match = document.cookie.match(/(?:^|;\s*)tjp_cookie_consent=([^;]+)/);
+                return match ? decodeURIComponent(match[1]) : null;
+            }
+
+            function saveChoice(value) {
+                try { localStorage.setItem(KEY, value); } catch (e) {}
+                const secure = location.protocol === "https:" ? "; Secure" : "";
+                document.cookie = `${KEY}=${encodeURIComponent(value)}; path=/; max-age=31536000; SameSite=Lax${secure}`;
+                banner.hidden = true;
+            }
+
+            if (!getSaved()) {
+                banner.hidden = false;
+            }
+
+            const acceptBtn = document.getElementById("cookie-accept-btn");
+            const essentialBtn = document.getElementById("cookie-essential-btn");
+            if (acceptBtn) acceptBtn.addEventListener("click", () => saveChoice("accepted"));
+            if (essentialBtn) essentialBtn.addEventListener("click", () => saveChoice("essential"));
+        })();
+    </script>
+
     <script src="{{ url_for('static', filename='js/concierge.js') }}"></script>
     {% block extra_scripts %}{% endblock %}
 </body>

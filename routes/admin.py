@@ -137,6 +137,7 @@ def view_bookings():
 
         if action == "authenticate":
             if constant_time_equals(entered_pass, current_app.config["BOOKINGS_PASSWORD"]):
+                session.pop("csrf_token", None)
                 session["admin_unlocked"] = True
                 is_authenticated = True
                 flash("Admin ledger unlocked for this session.")

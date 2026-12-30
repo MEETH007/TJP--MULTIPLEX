@@ -153,8 +153,10 @@ def login_required(view_fn):
     @wraps(view_fn)
     def wrapped(*args, **kwargs):
         if not session.get("user_id"):
-            flash("Please sign in to access your bookings.")
-            next_path = request.full_path.rstrip("?")
-            return redirect(url_for("auth.login", next=next_path))
+            flash("Please sign in or create an account to continue.")
+            if request.method == "GET":
+                next_path = request.full_path.rstrip("?")
+                return redirect(url_for("auth.login", next=next_path))
+            return redirect(url_for("auth.login"))
         return view_fn(*args, **kwargs)
     return wrapped
