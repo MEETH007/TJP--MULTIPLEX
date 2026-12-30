@@ -93,7 +93,7 @@ MOVIES = [
     },
     {
         "id": 1,
-        "title": "Avengers Doomsday (Pre booking)",
+        "title": "Avengers Doomsday",
         "screen": "Screen 2 • Dolby Atmos 4K",
         "price": 350.0,
         "elite_price": 350.0,

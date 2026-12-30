@@ -1467,6 +1467,7 @@ def test_tiered_pricing_tiers_home_cards_footer_and_block_autopick(env):
         assert get_seat_tier(f"{r}5") == "Elite"
 
     odyssey, doomsday, spidey, dune, encore = MOVIES[0], MOVIES[1], MOVIES[2], MOVIES[3], MOVIES[4]
+    assert doomsday["title"] == "Avengers Doomsday"
     assert (odyssey["classic_price"], odyssey["elite_price"]) == (450.0, 650.0)
     assert (dune["classic_price"], dune["elite_price"]) == (450.0, 650.0)
     assert (doomsday["classic_price"], doomsday["elite_price"]) == (200.0, 350.0)
